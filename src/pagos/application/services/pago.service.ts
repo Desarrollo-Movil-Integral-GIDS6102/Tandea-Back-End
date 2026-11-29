@@ -129,6 +129,11 @@ export class PagoService implements PagoUseCasesPort {
 
     const pago = PagoFactory.crear({ ...datosPago, evidenceUrl });
 
+    // 4.1 Si quien paga es el propio organizador de la tanda, no necesita confirmarse a sí mismo
+    if (numero.tanda.idAdmin !== undefined && numero.idUser === numero.tanda.idAdmin) {
+      pago.confirmarPorOrganizador();
+    }
+
     // 5. OCR sobre la parte transferida; si falla, el pago sigue sin verificar
     if (comprobante && montos.transferAmount > 0) {
       await this.aplicarOcr(pago, comprobante.buffer, montos.transferAmount);

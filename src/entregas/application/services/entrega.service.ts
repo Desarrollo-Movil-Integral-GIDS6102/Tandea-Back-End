@@ -115,11 +115,18 @@ export class EntregaService implements EntregaUseCasesPort {
       throw new BadRequestException(`Los montos deben sumar ${totalAmount.toFixed(2)}`);
     }
 
-    const evidenceUrl = await this.storage.subir(evidencia.buffer, {
-      carpeta: 'entregas',
-      nombreArchivo: `entrega_numero_${idNumber}_${Date.now()}`,
-      mimetype: evidencia.mimetype,
-    });
+    const esAutoEntregaOrganizador = numero.idUser === numero.idAdmin;
+    if (!esAutoEntregaOrganizador && !evidencia) {
+      throw new BadRequestException('Adjunta la foto de evidencia de la entrega');
+    }
+
+    const evidenceUrl = evidencia
+      ? await this.storage.subir(evidencia.buffer, {
+          carpeta: 'entregas',
+          nombreArchivo: `entrega_numero_${idNumber}_${Date.now()}`,
+          mimetype: evidencia.mimetype,
+        })
+      : null;
 
     const idPayout = await this.repository.registrar({
       idNumber,
@@ -127,13 +134,16 @@ export class EntregaService implements EntregaUseCasesPort {
       cashAmount,
       totalAmount,
       evidenceUrl,
+      ...(esAutoEntregaOrganizador ? { autoConfirmar: true } : {}),
     });
     if (idPayout === null) {
       throw new ConflictException('Este turno ya tiene una entrega registrada');
     }
 
     const entrega = await this.buscar(idPayout);
-    await this.publicarEntregaRegistrada(entrega, numero.idUser);
+    if (!esAutoEntregaOrganizador) {
+      await this.publicarEntregaRegistrada(entrega, numero.idUser);
+    }
     return entrega;
   }
 

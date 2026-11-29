@@ -178,9 +178,12 @@ export class DrizzleEntregaRepository implements EntregaRepositoryPort {
 
   async registrar(data: RegistrarEntregaData): Promise<number | null> {
     return this.db.transaction(async (tx) => {
+      const nuevoEstadoNumero = data.autoConfirmar
+        ? 'ENTREGADO'
+        : 'ENTREGA_PENDIENTE_CONFIRMACION';
       const actualizados = await tx
         .update(numberTable)
-        .set({ status: 'ENTREGA_PENDIENTE_CONFIRMACION', updatedAt: new Date() })
+        .set({ status: nuevoEstadoNumero, updatedAt: new Date() })
         .where(
           and(
             eq(numberTable.idNumber, data.idNumber),
@@ -188,7 +191,7 @@ export class DrizzleEntregaRepository implements EntregaRepositoryPort {
             ne(numberTable.status, 'ENTREGADO'),
           ),
         )
-        .returning({ idNumber: numberTable.idNumber });
+        .returning({ idNumber: numberTable.idNumber, idTanda: numberTable.idTanda });
       if (actualizados.length === 0) {
         return null;
       }
@@ -201,10 +204,32 @@ export class DrizzleEntregaRepository implements EntregaRepositoryPort {
           cashAmount: data.cashAmount.toFixed(2),
           totalAmount: data.totalAmount.toFixed(2),
           confirmedByAdmin: true,
+          confirmedByRecipient: Boolean(data.autoConfirmar),
+          status: data.autoConfirmar ? 'CONFIRMADO' : 'PENDIENTE',
         })
         .returning({ idPayout: payoutTable.idPayout });
 
-      await tx.insert(evidenceTable).values({ idPayout: payout.idPayout, fileUrl: data.evidenceUrl });
+      if (data.evidenceUrl) {
+        await tx
+          .insert(evidenceTable)
+          .values({ idPayout: payout.idPayout, fileUrl: data.evidenceUrl });
+      }
+
+      if (data.autoConfirmar) {
+        const idTanda = actualizados[0].idTanda;
+        const [abierto] = await tx
+          .select({ idNumber: numberTable.idNumber })
+          .from(numberTable)
+          .where(this.turnoAbierto(idTanda))
+          .limit(1);
+        if (!abierto) {
+          await tx
+            .update(tandaTable)
+            .set({ status: 'FINALIZADA', updatedAt: new Date() })
+            .where(eq(tandaTable.idTanda, idTanda));
+        }
+      }
+
       return payout.idPayout;
     });
   }

@@ -243,4 +243,35 @@ describe('EntregaService', () => {
       );
     });
   });
+
+  describe('auto-confirmación cuando cobra el propio organizador', () => {
+    it('permite cerrar el turno propio del organizador sin foto obligatoria y con autoConfirmar=true', async () => {
+      repo.buscarNumero.mockResolvedValue(numero({ idUser: ORGANIZADOR.idUser, idAdmin: ORGANIZADOR.idUser }));
+
+      await service.registrar(
+        { idNumber: 5, transferAmount: 300, cashAmount: 0, evidencia: null },
+        ORGANIZADOR,
+      );
+
+      expect(storage.subir).not.toHaveBeenCalled();
+      expect(repo.registrar).toHaveBeenCalledWith({
+        idNumber: 5,
+        transferAmount: 300,
+        cashAmount: 0,
+        totalAmount: 300,
+        evidenceUrl: null,
+        autoConfirmar: true,
+      });
+      expect(eventos.publicarEntregaRegistrada).not.toHaveBeenCalled();
+    });
+
+    it('sigue exigiendo evidencia cuando el receptor es otro participante', async () => {
+      await expect(
+        service.registrar(
+          { idNumber: 5, transferAmount: 300, cashAmount: 0, evidencia: null },
+          ORGANIZADOR,
+        ),
+      ).rejects.toThrow('Adjunta la foto de evidencia');
+    });
+  });
 });

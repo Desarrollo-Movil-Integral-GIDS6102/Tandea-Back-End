@@ -390,6 +390,28 @@ describe('PagoService', () => {
         expect(repo.existePagoActivo).toHaveBeenCalledWith(ID_NUMBER, 3);
         expect(pagoGuardado().turnNumber).toBe(3);
       });
+
+      it('auto-confirma el pago si quien paga es el propio organizador de la tanda', async () => {
+        repo.buscarNumeroConCuota.mockResolvedValue(
+          numero({
+            idUser: ID_ORGANIZADOR,
+            tanda: {
+              idTanda: ID_TANDA,
+              contributionAmount: 1000,
+              idAdmin: ID_ORGANIZADOR,
+              status: 'ACTIVA',
+            },
+            turnoVigente: { idNumber: 99, numberValue: 2, idUser: 555 },
+          }),
+        );
+
+        await registrar({ idUser: ID_ORGANIZADOR });
+
+        const guardado = pagoGuardado();
+        expect(guardado.status).toBe('CONFIRMADO');
+        expect(guardado.confirmedByParticipant).toBe(true);
+        expect(guardado.confirmedByAdmin).toBe(true);
+      });
     });
   });
 

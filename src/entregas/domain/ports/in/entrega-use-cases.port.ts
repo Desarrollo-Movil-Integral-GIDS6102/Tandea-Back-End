@@ -12,7 +12,7 @@ export interface RegistrarEntregaCommand {
   idNumber: number;
   transferAmount: number;
   cashAmount: number;
-  evidencia: ComprobanteArchivo;
+  evidencia: ComprobanteArchivo | null;
 }
 
 export interface EntregaUseCasesPort {

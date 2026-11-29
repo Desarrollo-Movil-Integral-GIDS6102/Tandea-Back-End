@@ -38,7 +38,9 @@ export interface RegistrarEntregaData {
   transferAmount: number;
   cashAmount: number;
   totalAmount: number;
-  evidenceUrl: string;
+  evidenceUrl: string | null;
+  /** true cuando el organizador cobra su propio turno: cierra y confirma automáticamente. */
+  autoConfirmar?: boolean;
 }
 
 /** Estado de un número de la tanda, para saber si la vuelta ya terminó. */

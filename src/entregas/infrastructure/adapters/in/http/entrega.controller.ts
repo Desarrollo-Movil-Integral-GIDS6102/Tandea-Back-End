@@ -56,11 +56,8 @@ export class EntregaController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     const dto = zRegistrarEntrega.parse(body ?? {});
-    if (!file) {
-      throw new BadRequestException('Adjunta la foto de evidencia de la entrega');
-    }
     const data = await this.entregas.registrar(
-      { ...dto, evidencia: validarComprobante(file) },
+      { ...dto, evidencia: file ? validarComprobante(file) : null },
       user,
     );
     return { statusCode: HttpStatus.CREATED, data };
