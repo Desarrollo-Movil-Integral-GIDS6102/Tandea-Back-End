@@ -23,6 +23,7 @@ import { JwtAuthGuard } from './infrastructure/adapters/in/http/guards/jwt-auth.
 import { RolesGuard } from './infrastructure/adapters/in/http/guards/roles.guard';
 import { LocalAuthGuard } from './infrastructure/adapters/in/http/guards/local-auth.guard';
 import { TandaMemberGuard } from './infrastructure/adapters/in/http/guards/tanda-member.guard';
+import { RetencionUsuariosCron } from './infrastructure/adapters/in/scheduler/retencion-usuarios.cron';
 import { MAIL_PORT } from '../common/ports/out/mail.port';
 import { BrevoMailAdapter } from '../common/infrastructure/adapters/out/mail/brevo-mail.adapter';
 
@@ -65,6 +66,7 @@ import { BrevoMailAdapter } from '../common/infrastructure/adapters/out/mail/bre
     RolesGuard,
     LocalAuthGuard,
     TandaMemberGuard,
+    RetencionUsuariosCron,
   ],
   exports: [
     AuthService,

@@ -18,6 +18,8 @@ export interface RegistrarEntregaCommand {
 export interface EntregaUseCasesPort {
   registrar(command: RegistrarEntregaCommand, usuario: UsuarioEntrega): Promise<EntregaRecord>;
   obtener(idPayout: number, usuario: UsuarioEntrega): Promise<EntregaRecord>;
+  listarHistorialNumero?(idNumber: number, usuario: UsuarioEntrega): Promise<EntregaRecord[]>;
   confirmar(idPayout: number, usuario: UsuarioEntrega): Promise<EntregaRecord>;
+  rechazar?(idPayout: number, motivo: string, usuario: UsuarioEntrega): Promise<EntregaRecord>;
   reportarProblema(idPayout: number, motivo: string, usuario: UsuarioEntrega): Promise<void>;
 }

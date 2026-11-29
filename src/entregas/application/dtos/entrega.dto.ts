@@ -22,3 +22,11 @@ export const zReportarProblema = z.object({
     .min(1, 'Describe el problema')
     .max(500, 'El motivo no puede exceder 500 caracteres'),
 });
+
+export const zRechazarEntrega = z.object({
+  motivo: z
+    .string({ required_error: 'Indica el motivo del rechazo' })
+    .trim()
+    .min(3, 'El motivo debe tener al menos 3 caracteres')
+    .max(500, 'El motivo no puede exceder 500 caracteres'),
+});

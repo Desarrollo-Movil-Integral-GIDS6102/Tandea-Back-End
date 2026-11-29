@@ -105,8 +105,18 @@ export class AuthController {
   }
 
   /**
+   * GET /api/v1/auth/perfil/eliminable
+   * Verifica si el usuario puede eliminar su cuenta (no tiene tandas pendientes/activas).
+   */
+  @Get('perfil/eliminable')
+  @UseGuards(JwtAuthGuard)
+  async verificarEliminacion(@CurrentUser() user: AuthenticatedUser) {
+    return { data: await this.perfilService.verificarEliminacionCuenta(user.idUser) };
+  }
+
+  /**
    * DELETE /api/v1/auth/perfil
-   * Elimina la cuenta del usuario autenticado. Body: { password }.
+   * Borrado lógico de la cuenta (retención de 30 días) si no tiene tandas pendientes. Body: { password }.
    */
   @Delete('perfil')
   @UseGuards(JwtAuthGuard)
@@ -114,7 +124,10 @@ export class AuthController {
   async eliminarCuenta(@Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
     const dto = zEliminarCuentaDto.parse(body ?? {});
     await this.perfilService.eliminarCuenta(user.idUser, dto.password);
-    return { mensaje: 'Tu cuenta fue eliminada' };
+    return {
+      mensaje:
+        'Tu cuenta fue desactivada y programada para anonimización en 30 días. Las tandas concluidas se conservan.',
+    };
   }
 
   /**

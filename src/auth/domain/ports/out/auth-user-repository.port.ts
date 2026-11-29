@@ -31,6 +31,13 @@ export interface PasswordResetCodeRecord {
   createdAt: Date;
 }
 
+export interface TandaPendienteRecord {
+  idTanda: number;
+  name: string;
+  status: string;
+  rol: 'organizador' | 'participante';
+}
+
 export interface AuthUserRepositoryPort {
   findByEmail(email: string): Promise<AuthUserEntity | null>;
   findById(idUser: number): Promise<AuthUserEntity | null>;
@@ -44,6 +51,10 @@ export interface AuthUserRepositoryPort {
   findActivePasswordResetCode(idUser: number): Promise<PasswordResetCodeRecord | null>;
   incrementPasswordResetAttempts(idCode: number): Promise<void>;
   markPasswordResetCodeUsed(idCode: number): Promise<void>;
-  /** Borra al usuario y todo lo suyo en una sola transacción (ver implementación). */
+  /** Lista las tandas no concluidas (ni FINALIZADA ni CANCELADA) donde el usuario es organizador o participante. */
+  obtenerTandasPendientes(idUser: number): Promise<TandaPendienteRecord[]>;
+  /** Borrado lógico del usuario con retención de 30 días, conservando intactas todas las tandas. */
   deleteAccount(idUser: number): Promise<void>;
+  /** Anonimiza los datos personales de usuarios cuyo periodo de retención de 30 días venció, sin borrar tandas. */
+  anonimizarUsuariosVencidos?(diasRetencion?: number): Promise<number>;
 }

@@ -44,7 +44,9 @@ describe('EntregaService', () => {
       buscarTurnoVigente: vi.fn().mockResolvedValue(5),
       registrar: vi.fn().mockResolvedValue(1),
       buscarPorId: vi.fn().mockResolvedValue(entrega),
+      listarHistorialPorNumero: vi.fn().mockResolvedValue([entrega]),
       confirmarRecepcion: vi.fn().mockResolvedValue(true),
+      rechazarEntrega: vi.fn().mockResolvedValue(true),
       crearDisputa: vi.fn(),
     };
     storage = { subir: vi.fn().mockResolvedValue('https://img/e.jpg') };
@@ -185,5 +187,60 @@ describe('EntregaService', () => {
 
   it('un tercero no puede ver la entrega', async () => {
     await expect(service.obtener(1, { idUser: 99, role: 'usuario' })).rejects.toThrow('permisos');
+  });
+
+  describe('descuento de números propios y adeudos previos', () => {
+    it('descuenta 2 números propios en tanda de 5x$1,000 -> exige $3,000', async () => {
+      repo.buscarNumero.mockResolvedValue(numero({ contributionAmount: 1000, numParticipants: 5 }));
+      repo.contarCuotasPendientes.mockResolvedValue({
+        sinPago: 0,
+        noConfirmadas: 0,
+        numerosPropiosReceptor: 2,
+        adeudosTurnosAnteriores: 0,
+      });
+
+      await expect(registrar(ORGANIZADOR, { transferAmount: 5000, cashAmount: 0 })).rejects.toThrow(
+        'Los montos deben sumar 3000.00',
+      );
+      await registrar(ORGANIZADOR, { transferAmount: 3000, cashAmount: 0 });
+      expect(repo.registrar).toHaveBeenCalledWith(expect.objectContaining({ totalAmount: 3000 }));
+    });
+
+    it('descuenta 1 número propio + 1 adeudo previo en tanda de 5x$1,000 -> exige $3,000', async () => {
+      repo.buscarNumero.mockResolvedValue(numero({ contributionAmount: 1000, numParticipants: 5 }));
+      repo.contarCuotasPendientes.mockResolvedValue({
+        sinPago: 0,
+        noConfirmadas: 0,
+        numerosPropiosReceptor: 1,
+        adeudosTurnosAnteriores: 1,
+      });
+
+      await registrar(ORGANIZADOR, { transferAmount: 3000, cashAmount: 0 });
+      expect(repo.registrar).toHaveBeenCalledWith(expect.objectContaining({ totalAmount: 3000 }));
+    });
+  });
+
+  describe('rechazar entrega e historial bidireccional', () => {
+    it('el receptor puede rechazar una entrega pendiente con motivo', async () => {
+      repo.buscarPorId.mockResolvedValue({ ...entrega, status: 'PENDIENTE' });
+      await service.rechazar(1, 'Comprobante borroso', RECEPTOR);
+      expect(repo.rechazarEntrega).toHaveBeenCalledWith(1, 'Comprobante borroso');
+    });
+
+    it('el organizador puede rechazar/anular su propia entrega pendiente para subir otro comprobante', async () => {
+      repo.buscarPorId.mockResolvedValue({ ...entrega, status: 'PENDIENTE' });
+      await service.rechazar(1, 'Subí foto equivocada', ORGANIZADOR);
+      expect(repo.rechazarEntrega).toHaveBeenCalledWith(1, '[Organizador] Subí foto equivocada');
+    });
+
+    it('no permite rechazar una entrega ya confirmada ni por terceros', async () => {
+      repo.buscarPorId.mockResolvedValue({ ...entrega, status: 'CONFIRMADO' });
+      await expect(service.rechazar(1, 'Error', RECEPTOR)).rejects.toThrow('ya fue confirmada');
+
+      repo.buscarPorId.mockResolvedValue({ ...entrega, status: 'PENDIENTE' });
+      await expect(service.rechazar(1, 'Error', { idUser: 99, role: 'usuario' })).rejects.toThrow(
+        'Solo quien recibe o el organizador',
+      );
+    });
   });
 });

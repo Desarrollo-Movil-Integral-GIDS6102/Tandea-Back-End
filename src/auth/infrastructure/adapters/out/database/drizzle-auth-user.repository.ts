@@ -1,18 +1,22 @@
 import { Injectable, Inject } from '@nestjs/common';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, isNull, like, lte, not, notInArray, or, sql } from 'drizzle-orm';
 import {
   AuthUserRepositoryPort,
   CreateUserData,
   AuthRoleData,
   UpdateProfileData,
   PasswordResetCodeRecord,
+  TandaPendienteRecord,
 } from '../../../../domain/ports/out/auth-user-repository.port';
 import { AuthUserEntity } from '../../../../domain/entities/auth-user.entity';
 import {
   userTable,
   roleTable,
   passwordResetCodeTable,
+  tandaTable,
+  numberTable,
+  auditLogTable,
 } from '../../../../../database/tandea.schema';
 import { DATABASE_TOKEN } from '../../../../../common/tokens';
 
@@ -36,6 +40,7 @@ export class DrizzleAuthUserRepository implements AuthUserRepositoryPort {
         active: userTable.active,
         age: userTable.age,
         gender: userTable.gender,
+        deletedAt: userTable.deletedAt,
       })
       .from(userTable)
       .innerJoin(roleTable, eq(userTable.idRole, roleTable.idRole))
@@ -58,6 +63,7 @@ export class DrizzleAuthUserRepository implements AuthUserRepositoryPort {
       row.active,
       row.age,
       row.gender,
+      row.deletedAt,
     );
   }
 
@@ -74,6 +80,7 @@ export class DrizzleAuthUserRepository implements AuthUserRepositoryPort {
         active: userTable.active,
         age: userTable.age,
         gender: userTable.gender,
+        deletedAt: userTable.deletedAt,
       })
       .from(userTable)
       .innerJoin(roleTable, eq(userTable.idRole, roleTable.idRole))
@@ -96,6 +103,7 @@ export class DrizzleAuthUserRepository implements AuthUserRepositoryPort {
       row.active,
       row.age,
       row.gender,
+      row.deletedAt,
     );
   }
 
@@ -151,6 +159,7 @@ export class DrizzleAuthUserRepository implements AuthUserRepositoryPort {
         active: userTable.active,
         age: userTable.age,
         gender: userTable.gender,
+        deletedAt: userTable.deletedAt,
       });
 
     const [role] = await this.db
@@ -170,6 +179,7 @@ export class DrizzleAuthUserRepository implements AuthUserRepositoryPort {
       inserted.active,
       inserted.age,
       inserted.gender,
+      inserted.deletedAt,
     );
   }
 
@@ -230,62 +240,107 @@ export class DrizzleAuthUserRepository implements AuthUserRepositoryPort {
       .where(eq(passwordResetCodeTable.idCode, idCode));
   }
 
+  async obtenerTandasPendientes(idUser: number): Promise<TandaPendienteRecord[]> {
+    const tandasParticipante = this.db
+      .select({ idTanda: numberTable.idTanda })
+      .from(numberTable)
+      .where(and(eq(numberTable.idUser, idUser), isNull(numberTable.deletedAt)));
+
+    const rows = await this.db
+      .select({
+        idTanda: tandaTable.idTanda,
+        name: tandaTable.name,
+        status: tandaTable.status,
+        idAdmin: tandaTable.idAdmin,
+      })
+      .from(tandaTable)
+      .where(
+        and(
+          isNull(tandaTable.deletedAt),
+          eq(tandaTable.active, true),
+          notInArray(tandaTable.status, ['FINALIZADA', 'CANCELADA']),
+          or(
+            eq(tandaTable.idAdmin, idUser),
+            sql`${tandaTable.idTanda} IN (${tandasParticipante})`,
+          ),
+        ),
+      )
+      .orderBy(desc(tandaTable.createdAt));
+
+    return rows.map((r) => ({
+      idTanda: r.idTanda,
+      name: r.name,
+      status: r.status,
+      rol: r.idAdmin === idUser ? 'organizador' : 'participante',
+    }));
+  }
+
   /**
-   * Borrado de cuenta en una transacción:
-   *  1. Tandas que organiza: se avisa a los demás participantes y se borran con todo lo suyo.
-   *  2. Tandas ajenas aún PENDIENTES: se libera su número (se borra con sus pagos y evidencias).
-   *  3. Tandas ajenas ya en curso/terminadas: el número queda sin usuario (historial anónimo para
-   *     el organizador) y se borran las evidencias que subió.
-   *  4. Se borran sus disputas, notificaciones, códigos, auditoría y el propio usuario.
+   * Borrado lógico de cuenta con retención de 30 días:
+   * - No elimina registros físicos de `user`, `tanda`, `number`, `payment`, `payout` ni `evidence`.
+   * - Desactiva inmediatamente la cuenta (`active = false`, `deleted_at = now()`, `fcm_token = null`).
+   * - Invalida códigos de recuperación pendientes y deja constancia en `audit_log`.
    */
   async deleteAccount(idUser: number): Promise<void> {
+    const ahora = new Date();
     await this.db.transaction(async (tx) => {
-      const propias = sql`(SELECT t.id_tanda FROM tanda t WHERE t.id_admin = ${idUser})`;
-      const numerosPropios = sql`(SELECT n.id_number FROM number n WHERE n.id_tanda IN ${propias})`;
-      const pagosPropios = sql`(SELECT p.id_payment FROM payment p WHERE p.id_number IN ${numerosPropios})`;
-      const entregasPropias = sql`(SELECT o.id_payout FROM payout o WHERE o.id_number IN ${numerosPropios})`;
+      await tx
+        .update(userTable)
+        .set({
+          active: false,
+          deletedAt: ahora,
+          fcmToken: null,
+          updatedAt: ahora,
+        })
+        .where(eq(userTable.idUser, idUser));
 
-      // 1. Tandas que organiza
-      await tx.execute(sql`
-        INSERT INTO notification (id_user, id_tanda, type, message)
-        SELECT DISTINCT n.id_user, NULL, 'tanda_eliminada',
-               'La tanda "' || t.name || '" se eliminó porque su organizador borró su cuenta.'
-        FROM number n JOIN tanda t ON t.id_tanda = n.id_tanda
-        WHERE t.id_admin = ${idUser} AND n.id_user IS NOT NULL AND n.id_user <> ${idUser}`);
-      await tx.execute(sql`DELETE FROM evidence WHERE id_payment IN ${pagosPropios} OR id_payout IN ${entregasPropias}`);
-      await tx.execute(sql`DELETE FROM dispute WHERE id_tanda IN ${propias} OR id_payment IN ${pagosPropios} OR id_payout IN ${entregasPropias}`);
-      await tx.execute(sql`DELETE FROM payment WHERE id_number IN ${numerosPropios}`);
-      await tx.execute(sql`DELETE FROM payout WHERE id_number IN ${numerosPropios}`);
-      await tx.execute(sql`DELETE FROM notification WHERE id_tanda IN ${propias}`);
-      await tx.execute(sql`DELETE FROM number WHERE id_tanda IN ${propias}`);
-      await tx.execute(sql`DELETE FROM tanda WHERE id_admin = ${idUser}`);
+      await tx
+        .update(passwordResetCodeTable)
+        .set({ usedAt: ahora })
+        .where(
+          and(eq(passwordResetCodeTable.idUser, idUser), isNull(passwordResetCodeTable.usedAt)),
+        );
 
-      // 2. Tandas ajenas todavía pendientes: libera el número
-      const numerosPendientes = sql`(
-        SELECT n.id_number FROM number n JOIN tanda t ON t.id_tanda = n.id_tanda
-        WHERE n.id_user = ${idUser} AND t.status = 'PENDIENTE')`;
-      const pagosPendientes = sql`(SELECT p.id_payment FROM payment p WHERE p.id_number IN ${numerosPendientes} OR p.id_dead_number IN ${numerosPendientes})`;
-      const entregasPendientes = sql`(SELECT o.id_payout FROM payout o WHERE o.id_number IN ${numerosPendientes})`;
-      await tx.execute(sql`DELETE FROM evidence WHERE id_payment IN ${pagosPendientes} OR id_payout IN ${entregasPendientes}`);
-      await tx.execute(sql`DELETE FROM dispute WHERE id_payment IN ${pagosPendientes} OR id_payout IN ${entregasPendientes}`);
-      await tx.execute(sql`DELETE FROM payment WHERE id_payment IN ${pagosPendientes}`);
-      await tx.execute(sql`DELETE FROM payout WHERE id_payout IN ${entregasPendientes}`);
-      await tx.execute(sql`DELETE FROM number WHERE id_number IN ${numerosPendientes}`);
-
-      // 3. Tandas ajenas en curso o terminadas: historial anónimo, sin evidencias suyas
-      const numerosRestantes = sql`(SELECT n.id_number FROM number n WHERE n.id_user = ${idUser})`;
-      await tx.execute(sql`
-        DELETE FROM evidence
-        WHERE id_payment IN (SELECT p.id_payment FROM payment p WHERE p.id_number IN ${numerosRestantes})
-           OR id_payout IN (SELECT o.id_payout FROM payout o WHERE o.id_number IN ${numerosRestantes})`);
-      await tx.execute(sql`UPDATE number SET id_user = NULL WHERE id_user = ${idUser}`);
-
-      // 4. Lo demás del usuario
-      await tx.execute(sql`DELETE FROM dispute WHERE id_reporter = ${idUser}`);
-      await tx.execute(sql`DELETE FROM notification WHERE id_user = ${idUser}`);
-      await tx.execute(sql`DELETE FROM password_reset_code WHERE id_user = ${idUser}`);
-      await tx.execute(sql`DELETE FROM audit_log WHERE id_user = ${idUser}`);
-      await tx.execute(sql`DELETE FROM "user" WHERE id_user = ${idUser}`);
+      await tx.insert(auditLogTable).values({
+        idUser,
+        actionType: 'CUENTA_ELIMINADA_LOGICA',
+        entityType: 'user',
+        entityId: idUser,
+        description:
+          'Cuenta marcada como eliminada lógicamente con periodo de retención de 30 días. Las tandas concluidas se conservan.',
+      });
     });
+  }
+
+  async anonimizarUsuariosVencidos(diasRetencion = 30): Promise<number> {
+    const limite = new Date(Date.now() - diasRetencion * 24 * 60 * 60 * 1000);
+    const vencidos = await this.db
+      .select({ idUser: userTable.idUser })
+      .from(userTable)
+      .where(
+        and(
+          isNotNull(userTable.deletedAt),
+          lte(userTable.deletedAt, limite),
+          not(like(userTable.email, 'eliminado_%@anon.tandea.local')),
+        ),
+      );
+
+    for (const u of vencidos) {
+      await this.db
+        .update(userTable)
+        .set({
+          name: 'Usuario',
+          lastName: 'Eliminado',
+          email: `eliminado_${u.idUser}@anon.tandea.local`,
+          age: null,
+          gender: null,
+          fcmToken: null,
+          passwordHash: '$2b$10$purged00000000000000000000000000000000000000000000000',
+          updatedAt: new Date(),
+        })
+        .where(eq(userTable.idUser, u.idUser));
+    }
+
+    return vencidos.length;
   }
 }

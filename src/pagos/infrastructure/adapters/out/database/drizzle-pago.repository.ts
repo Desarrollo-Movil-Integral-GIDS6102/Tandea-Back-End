@@ -1,6 +1,6 @@
 import { Injectable, Inject } from '@nestjs/common';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, ne } from 'drizzle-orm';
 
 import {
   NumeroConCuota,
@@ -18,12 +18,6 @@ import {
 import { toDomain, toPersistence } from './mappers/pago.mapper';
 import { DATABASE_TOKEN } from '../../../../../common/tokens';
 
-/**
- * Adaptador Secundario (Driven / Outbound Adapter): DrizzlePagoRepository
- *
- * Implementa el puerto de salida `PagoRepositoryPort` sobre las tablas
- * definitivas `payment` y `evidence` (src/database/tandea.schema.ts).
- */
 @Injectable()
 export class DrizzlePagoRepository implements PagoRepositoryPort {
   constructor(
@@ -45,7 +39,7 @@ export class DrizzlePagoRepository implements PagoRepositoryPort {
       const [activo] = await tx
         .select({ idPayment: paymentTable.idPayment })
         .from(paymentTable)
-        .where(this.pagoActivoDe(data.idNumber))
+        .where(this.pagoActivoDe(data.idNumber, data.turnNumber ?? 1))
         .limit(1);
 
       if (activo) {
@@ -57,7 +51,7 @@ export class DrizzlePagoRepository implements PagoRepositoryPort {
       if (pago.evidenceUrl) {
         await tx.insert(evidenceTable).values({
           idPayment: row.idPayment,
-          idPayout: null, // Satisface la restricción XOR evidence_exactly_one_parent_chk
+          idPayout: null,
           fileUrl: pago.evidenceUrl,
         });
       }
@@ -70,6 +64,7 @@ export class DrizzlePagoRepository implements PagoRepositoryPort {
     const [row] = await this.db
       .select({
         idNumber: numberTable.idNumber,
+        numberValue: numberTable.numberValue,
         idUser: numberTable.idUser,
         roundNumber: numberTable.roundNumber,
         idTanda: tandaTable.idTanda,
@@ -95,10 +90,35 @@ export class DrizzlePagoRepository implements PagoRepositoryPort {
       return null;
     }
 
+    let turnoVigente: { idNumber: number; numberValue: number; idUser: number | null } | null = null;
+    if (row.idTanda != null) {
+      const [vigente] = await this.db
+        .select({
+          idNumber: numberTable.idNumber,
+          numberValue: numberTable.numberValue,
+          idUser: numberTable.idUser,
+        })
+        .from(numberTable)
+        .where(
+          and(
+            eq(numberTable.idTanda, row.idTanda),
+            eq(numberTable.isDeadNumber, false),
+            gte(numberTable.numberValue, 1),
+            ne(numberTable.status, 'ENTREGADO'),
+            isNull(numberTable.deletedAt),
+          ),
+        )
+        .orderBy(asc(numberTable.numberValue))
+        .limit(1);
+      turnoVigente = vigente ?? null;
+    }
+
     return {
       idNumber: row.idNumber,
+      numberValue: row.numberValue,
       idUser: row.idUser,
       roundNumber: row.roundNumber,
+      turnoVigente,
       tanda:
         row.idTanda != null && row.contributionAmount != null
           ? {
@@ -114,11 +134,11 @@ export class DrizzlePagoRepository implements PagoRepositoryPort {
     };
   }
 
-  async existePagoActivo(idNumber: number): Promise<boolean> {
+  async existePagoActivo(idNumber: number, turnNumber?: number): Promise<boolean> {
     const [row] = await this.db
       .select({ idPayment: paymentTable.idPayment })
       .from(paymentTable)
-      .where(this.pagoActivoDe(idNumber))
+      .where(this.pagoActivoDe(idNumber, turnNumber))
       .limit(1);
 
     return row !== undefined;
@@ -138,6 +158,16 @@ export class DrizzlePagoRepository implements PagoRepositoryPort {
     return toDomain(row, await this.ultimaEvidencia(idPayment));
   }
 
+  async listarPorNumero(idNumber: number): Promise<Pago[]> {
+    const rows = await this.db
+      .select()
+      .from(paymentTable)
+      .where(eq(paymentTable.idNumber, idNumber))
+      .orderBy(desc(paymentTable.createdAt), desc(paymentTable.idPayment));
+
+    return Promise.all(rows.map(async (r) => toDomain(r, await this.ultimaEvidencia(r.idPayment))));
+  }
+
   async update(pago: Pago): Promise<Pago> {
     const data = toPersistence(pago);
     const [updatedRow] = await this.db
@@ -148,7 +178,7 @@ export class DrizzlePagoRepository implements PagoRepositoryPort {
         confirmedByAdmin: data.confirmedByAdmin,
         rejectionReason: data.rejectionReason,
         ocrDetectedAmount: data.ocrDetectedAmount,
-        ocrVerified: data.ocrVerified
+        ocrVerified: data.ocrVerified,
       })
       .where(eq(paymentTable.idPayment, data.idPayment!))
       .returning();
@@ -156,9 +186,10 @@ export class DrizzlePagoRepository implements PagoRepositoryPort {
     return toDomain(updatedRow, pago.evidenceUrl);
   }
 
-  private pagoActivoDe(idNumber: number) {
+  private pagoActivoDe(idNumber: number, turnNumber?: number) {
     return and(
       eq(paymentTable.idNumber, idNumber),
+      turnNumber !== undefined ? eq(paymentTable.turnNumber, turnNumber) : undefined,
       inArray(paymentTable.status, ['PENDIENTE', 'CONFIRMADO']),
     );
   }

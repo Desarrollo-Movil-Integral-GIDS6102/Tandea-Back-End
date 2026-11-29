@@ -98,6 +98,7 @@ export type RechazarPagoDto = z.infer<typeof zRechazarPago>;
 export const zPagoResponse = z.object({
   idPayment: z.number().int().positive(),
   idNumber: z.number().int().positive(),
+  turnNumber: z.number().int().optional(),
   metodoPago: zMetodoPago,
   transferAmount: z.number(),
   cashAmount: z.number(),

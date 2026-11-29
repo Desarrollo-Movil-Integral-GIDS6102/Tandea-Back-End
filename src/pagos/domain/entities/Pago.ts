@@ -24,6 +24,7 @@ export interface PagoProps {
   idPayment?: number;
   id?: string;
   idNumber: number;
+  turnNumber?: number;
   transferAmount: number;
   cashAmount: number;
   totalAmount: number;
@@ -51,6 +52,7 @@ export type CreatePagoProps = {
   idPayment?: number;
   id?: string;
   idNumber: number;
+  turnNumber?: number;
   transferAmount?: number;
   cashAmount?: number;
   totalAmount?: number;
@@ -126,6 +128,7 @@ export class Pago {
       idPayment: props.idPayment,
       id: props.id ?? (props.idPayment !== undefined ? String(props.idPayment) : crypto.randomUUID()),
       idNumber: props.idNumber,
+      turnNumber: props.turnNumber ?? 1,
       transferAmount,
       cashAmount,
       totalAmount,
@@ -160,6 +163,10 @@ export class Pago {
 
   get idNumber(): number {
     return this.props.idNumber;
+  }
+
+  get turnNumber(): number {
+    return this.props.turnNumber ?? 1;
   }
 
   get transferAmount(): number {

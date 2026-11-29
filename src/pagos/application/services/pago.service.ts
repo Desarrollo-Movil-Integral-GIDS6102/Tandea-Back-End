@@ -81,14 +81,31 @@ export class PagoService implements PagoUseCasesPort {
       );
     }
 
-    // 2. Un solo pago pendiente/confirmado por número (cada número es de una vuelta)
-    if (await this.pagoRepository.existePagoActivo(idNumber)) {
+    // 1.1 Regla de exención: si hoy es el turno de cobro de este usuario, ninguno de sus números paga
+    if (
+      numero.turnoVigente &&
+      numero.turnoVigente.idUser !== null &&
+      numero.idUser === numero.turnoVigente.idUser
+    ) {
+      throw new ReglaNegocioPagoError(
+        'Hoy es tu turno de recibir el dinero: tus números están exentos de pago en este turno y se descuentan automáticamente de tu cobro',
+      );
+    }
+
+    // 2. Un solo pago pendiente/confirmado por número en el turno vigente (un pago RECHAZADO permite subir un nuevo comprobante)
+    const turnNumber = numero.turnoVigente?.numberValue;
+    const yaTienePagoActivo =
+      turnNumber !== undefined
+        ? await this.pagoRepository.existePagoActivo(idNumber, turnNumber)
+        : await this.pagoRepository.existePagoActivo(idNumber);
+    if (yaTienePagoActivo) {
       throw new PagoDuplicadoError(idNumber);
     }
 
     // 3. Validar montos contra la cuota (en centavos) ANTES de subir archivos
     const datosPago = {
       idNumber,
+      turnNumber: turnNumber ?? 1,
       metodoPago: command.metodoPago,
       totalAmount: numero.tanda.contributionAmount,
       transferAmount: command.transferAmount,
@@ -175,6 +192,45 @@ export class PagoService implements PagoUseCasesPort {
     }
 
     return pago;
+  }
+
+  async obtenerHistorialNumero(
+    idNumber: number,
+    usuario: UsuarioAutenticado,
+  ): Promise<Pago[]> {
+    const numero = await this.pagoRepository.buscarNumeroConCuota(idNumber);
+    if (!numero) {
+      throw new NumeroNoEncontradoError(idNumber);
+    }
+    if (!numero.tanda) {
+      throw new TandaNoEncontradaError(idNumber);
+    }
+    const permitido =
+      usuario.role === 'admin_global' ||
+      numero.idUser === usuario.idUser ||
+      numero.tanda.idAdmin === usuario.idUser;
+    if (!permitido) {
+      throw new UsuarioNoAutorizadoError();
+    }
+    return (await this.pagoRepository.listarPorNumero?.(idNumber)) ?? [];
+  }
+
+  async cancelarPorParticipante(
+    id: number,
+    motivo: string,
+    usuario: UsuarioAutenticado,
+  ): Promise<Pago> {
+    const pago = await this.obtenerPago(id);
+    const numero = await this.pagoRepository.buscarNumeroConCuota(pago.idNumber);
+    if (!numero) {
+      throw new NumeroNoEncontradoError(pago.idNumber);
+    }
+    if (numero.idUser !== usuario.idUser && usuario.role !== 'admin_global') {
+      throw new UsuarioNoAutorizadoError();
+    }
+    const razon = motivo.trim() || 'Comprobante reemplazado por el participante';
+    pago.rechazar(razon);
+    return this.pagoRepository.update(pago);
   }
 
   // ─────────────────────────────────────────────────────────────────────────

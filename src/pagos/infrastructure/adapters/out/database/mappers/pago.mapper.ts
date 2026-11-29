@@ -31,6 +31,7 @@ export function toDomain(row: PaymentRow, evidenceUrl: string | null = null): Pa
   return Pago.reconstitute({
     idPayment: row.idPayment,
     idNumber: row.idNumber,
+    turnNumber: row.turnNumber ?? 1,
     transferAmount,
     cashAmount,
     totalAmount: parseFloat(row.totalAmount),
@@ -57,6 +58,7 @@ export function toPersistence(pago: Pago): NewPaymentRow {
   return {
     idPayment: p.idPayment,
     idNumber: p.idNumber,
+    turnNumber: p.turnNumber ?? 1,
     transferAmount: p.transferAmount.toFixed(2),
     cashAmount: p.cashAmount.toFixed(2),
     totalAmount: p.totalAmount.toFixed(2),
@@ -78,6 +80,7 @@ export function toResponseDto(pago: Pago): PagoResponseDto {
   return {
     idPayment: p.idPayment ?? 0,
     idNumber: p.idNumber,
+    turnNumber: p.turnNumber ?? 1,
     metodoPago: p.metodoPago,
     transferAmount: p.transferAmount,
     cashAmount: p.cashAmount,

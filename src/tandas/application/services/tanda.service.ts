@@ -163,6 +163,9 @@ export class TandaService implements TandaUseCasesPort {
     }
 
     const participantes = await this.numberRepository.findNumbersByTanda(idTanda);
+    const vigente = participantes
+      .filter((n) => !n.isDeadNumber && n.status !== 'ENTREGADO')
+      .sort((a, b) => a.numberValue - b.numberValue)[0];
 
     let rolUsuario: 'DUENO' | 'PARTICIPANTE' | 'AMBOS' | 'ADMIN_GLOBAL' = 'PARTICIPANTE';
     if (isAdminGlobal) {
@@ -176,6 +179,8 @@ export class TandaService implements TandaUseCasesPort {
     return {
       ...tanda.toPrimitives(),
       rolUsuario,
+      turnoVigenteNumero: vigente?.numberValue ?? null,
+      turnoVigenteIdUser: vigente?.idUser ?? null,
       participantes,
       // Se toman de `participantes` porque ahí viene el estado de pago de cada número
       misNumeros: participantes.filter((n) => n.idUser === userId),
@@ -193,30 +198,57 @@ export class TandaService implements TandaUseCasesPort {
     }
 
     const numeros = await this.numberRepository.findNumbersByTanda(idTanda);
+    // Turno que se está cobrando: el número real más bajo que aún no se entrega
+    const vigente = numeros
+      .filter((n) => !n.isDeadNumber && n.status !== 'ENTREGADO')
+      .sort((a, b) => a.numberValue - b.numberValue)[0];
+
     const participantes = numeros
       .filter((n) => !n.isDeadNumber)
-      .map((n) => ({
-        idNumber: n.idNumber,
-        numberValue: n.numberValue,
-        nombre: [n.userName, n.userLastName].filter(Boolean).join(' '),
-        isDeadNumber: false,
-        estadoTurno: n.status,
-        idPayment: n.idPayment ?? null,
-        cubiertoPorNumeroMuerto: n.cubiertoPorNumeroMuerto ?? false,
-        estadoPago: n.estadoPago ?? 'PENDIENTE',
-        montoPagado: n.montoPagado ?? 0,
-        fechaPago: n.fechaPago ?? null,
-      }));
+      .map((n) => {
+        const exento = Boolean(
+          n.exentoPorCobro ??
+            (tanda.status === 'ACTIVA' &&
+              vigente &&
+              vigente.idUser !== null &&
+              n.idUser === vigente.idUser),
+        );
+        return {
+          idNumber: n.idNumber,
+          numberValue: n.numberValue,
+          nombre: [n.userName, n.userLastName].filter(Boolean).join(' '),
+          isDeadNumber: false,
+          exentoPorCobro: exento,
+          estadoTurno: n.status,
+          idPayment: n.idPayment ?? null,
+          cubiertoPorNumeroMuerto: n.cubiertoPorNumeroMuerto ?? false,
+          estadoPago: exento ? 'EXENTO' : (n.estadoPago ?? 'PENDIENTE'),
+          montoPagado: n.montoPagado ?? 0,
+          fechaPago: n.fechaPago ?? null,
+          idUltimoPagoRechazado: n.idUltimoPagoRechazado ?? null,
+          motivoRechazoPago: n.motivoRechazoPago ?? null,
+          motivoRechazoEntrega: n.motivoRechazoEntrega ?? null,
+        };
+      });
 
     // Se agrega aparte para no alterar la lista de participantes que ya consume el cliente
     const muerto = numeros.find((n) => n.isDeadNumber);
     const cubiertos = participantes.filter((p) => p.cubiertoPorNumeroMuerto);
 
-    // Turno que se está cobrando: el número real más bajo que aún no se entrega
-    const vigente = numeros
-      .filter((n) => !n.isDeadNumber && n.status !== 'ENTREGADO')
-      .sort((a, b) => a.numberValue - b.numberValue)[0];
-    const sinPago = participantes.filter((p) => p.idPayment === null).length;
+    const numerosPropiosReceptor = vigente?.idUser
+      ? numeros.filter((n) => !n.isDeadNumber && n.idUser === vigente.idUser).length
+      : 0;
+    const otrosParticipantes = participantes.filter((p) => !p.exentoPorCobro);
+    const sinPago = otrosParticipantes.filter((p) => p.idPayment === null).length;
+    const adeudosTurnosAnteriores =
+      vigente?.idUser != null
+        ? ((await this.numberRepository.contarAdeudosReceptor?.(
+            idTanda,
+            vigente.idUser,
+            vigente.numberValue,
+          )) ?? 0)
+        : 0;
+
     return {
       tanda: {
         idTanda: tanda.idTanda,
@@ -234,7 +266,9 @@ export class TandaService implements TandaUseCasesPort {
             ...calcularMontoAEntregar({
               montoCuota: tanda.contributionAmount,
               numParticipantes: tanda.numParticipants,
-              cuotasNoConfirmadas: participantes.filter((p) => p.estadoPago !== 'CONFIRMADO').length,
+              cuotasNoConfirmadas: otrosParticipantes.filter((p) => p.estadoPago !== 'CONFIRMADO').length,
+              numerosPropiosReceptor,
+              adeudosTurnosAnteriores,
             }),
             bloqueado: vigente.status === 'EN_RIESGO' && sinPago > 0,
           }
@@ -344,11 +378,14 @@ export class TandaService implements TandaUseCasesPort {
         id: m.id,
         idNumber: m.idNumber,
         numero: m.numero,
+        turnNumber: m.turnNumber,
         usuario: m.idUser !== null ? { idUser: m.idUser, nombre: m.nombre } : null,
         monto: m.monto,
         transferAmount: m.transferAmount,
         cashAmount: m.cashAmount,
         estado: m.estado,
+        motivoRechazo: m.motivoRechazo ?? null,
+        evidenciaUrl: m.evidenciaUrl ?? null,
         fecha: m.fecha,
       })),
       nextCursor:

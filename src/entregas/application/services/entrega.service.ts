@@ -75,7 +75,7 @@ export class EntregaService implements EntregaUseCasesPort {
       throw new ConflictException(`Aún no es el turno del número #${numero.numberValue}`);
     }
 
-    // Se entrega el total del turno menos las cuotas que no están confirmadas (AP-10)
+    // Se entrega el total del turno menos números propios, adeudos previos y cuotas no confirmadas de otros
     const cuotas = await this.repository.contarCuotasPendientes(numero.idTanda);
     if (numero.status === 'EN_RIESGO' && cuotas.sinPago > 0) {
       throw new ConflictException(
@@ -86,14 +86,30 @@ export class EntregaService implements EntregaUseCasesPort {
       montoCuota: numero.contributionAmount,
       numParticipantes: numero.numParticipants,
       cuotasNoConfirmadas: cuotas.noConfirmadas,
+      ...(cuotas.numerosPropiosReceptor !== undefined
+        ? { numerosPropiosReceptor: cuotas.numerosPropiosReceptor }
+        : {}),
+      ...(cuotas.adeudosTurnosAnteriores !== undefined
+        ? { adeudosTurnosAnteriores: cuotas.adeudosTurnosAnteriores }
+        : {}),
     });
     if (totalAmount <= 0) {
+      if ((cuotas.numerosPropiosReceptor ?? 0) >= numero.numParticipants) {
+        throw new ConflictException(
+          'Todos los números de esta tanda te pertenecen; no hay saldo externo por entregar en este turno',
+        );
+      }
       throw new ConflictException('Aún no hay pagos confirmados para entregar en este turno');
     }
     if (!sumarCentavosExactos(cashAmount, transferAmount, totalAmount)) {
-      if (cuotasNoConfirmadas > 0) {
+      if (cuotasNoConfirmadas > 0 && cuotas.numerosPropiosReceptor === undefined) {
         throw new BadRequestException(
           `Los montos deben sumar ${totalAmount.toFixed(2)} (el total del turno menos ${cuotasNoConfirmadas} ${cuotasNoConfirmadas === 1 ? 'cuota no confirmada' : 'cuotas no confirmadas'})`,
+        );
+      }
+      if (cuotasNoConfirmadas > 0) {
+        throw new BadRequestException(
+          `Los montos deben sumar ${totalAmount.toFixed(2)} (descontando números propios, adeudos previos y ${cuotasNoConfirmadas} ${cuotasNoConfirmadas === 1 ? 'cuota no confirmada' : 'cuotas no confirmadas'})`,
         );
       }
       throw new BadRequestException(`Los montos deben sumar ${totalAmount.toFixed(2)}`);
@@ -170,12 +186,51 @@ export class EntregaService implements EntregaUseCasesPort {
     return entrega;
   }
 
+  async listarHistorialNumero(idNumber: number, usuario: UsuarioEntrega): Promise<EntregaRecord[]> {
+    const numero = await this.repository.buscarNumero(idNumber);
+    if (!numero) {
+      throw new NotFoundException(`El número con id ${idNumber} no existe`);
+    }
+    const participa = numero.idUser === usuario.idUser || numero.idAdmin === usuario.idUser;
+    if (!participa && usuario.role !== 'admin_global') {
+      throw new ForbiddenException('No tienes permisos para consultar el historial de esta entrega');
+    }
+    return (await this.repository.listarHistorialPorNumero?.(idNumber)) ?? [];
+  }
+
   async confirmar(idPayout: number, usuario: UsuarioEntrega): Promise<EntregaRecord> {
     const entrega = await this.buscarComoReceptor(idPayout, usuario);
     if (!(await this.repository.confirmarRecepcion(idPayout))) {
       throw new ConflictException('Esta entrega ya fue confirmada');
     }
     this.logger.log(`entrega.confirmada payout=${idPayout} tanda=${entrega.idTanda}`);
+    return this.buscar(idPayout);
+  }
+
+  async rechazar(
+    idPayout: number,
+    motivo: string,
+    usuario: UsuarioEntrega,
+  ): Promise<EntregaRecord> {
+    const entrega = await this.buscar(idPayout);
+    const esReceptor = entrega.idUser === usuario.idUser;
+    const esOrganizador = entrega.idAdmin === usuario.idUser;
+    if (!esReceptor && !esOrganizador && usuario.role !== 'admin_global') {
+      throw new ForbiddenException('Solo quien recibe o el organizador de la tanda pueden rechazar la entrega');
+    }
+    if (entrega.status === 'CONFIRMADO') {
+      throw new ConflictException('No se puede rechazar una entrega que ya fue confirmada');
+    }
+    if (entrega.status === 'RECHAZADO') {
+      throw new ConflictException('Esta entrega ya fue rechazada anteriormente');
+    }
+    const etiquetaAutor = esOrganizador && !esReceptor ? '[Organizador] ' : '';
+    const razonFinal = `${etiquetaAutor}${motivo.trim()}`;
+    const ok = await this.repository.rechazarEntrega?.(idPayout, razonFinal);
+    if (!ok) {
+      throw new ConflictException('No se pudo rechazar la entrega');
+    }
+    this.logger.log(`entrega.rechazada payout=${idPayout} tanda=${entrega.idTanda}`);
     return this.buscar(idPayout);
   }
 

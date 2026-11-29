@@ -231,6 +231,7 @@ export const paymentTable = pgTable(
     idNumber: integer('id_number')
       .notNull()
       .references(() => numberTable.idNumber, { onDelete: 'restrict' }),
+    turnNumber: integer('turn_number').notNull().default(1),
     transferAmount: numeric('transfer_amount', { precision: 12, scale: 2 })
       .notNull()
       .default('0'),
@@ -260,6 +261,7 @@ export const paymentTable = pgTable(
   (t) => [
     index('payment_id_number_idx').on(t.idNumber),
     index('payment_id_number_status_idx').on(t.idNumber, t.status),
+    index('payment_id_number_turn_status_idx').on(t.idNumber, t.turnNumber, t.status),
     index('payment_id_dead_number_idx').on(t.idDeadNumber),
   ],
 );
@@ -285,6 +287,7 @@ export const payoutTable = pgTable(
     confirmedByRecipient: boolean('confirmed_by_recipient')
       .notNull()
       .default(false),
+    rejectionReason: text('rejection_reason'),
     status: payoutStatusEnum('status').notNull().default('PENDIENTE'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

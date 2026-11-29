@@ -30,6 +30,7 @@ import {
   type PerfilUseCasePort,
   type PerfilUsuario,
   type ActualizarPerfilCommand,
+  type EstadoEliminacionCuenta,
 } from '../../domain/ports/in/perfil-use-case.port';
 import { AuthUserEntity } from '../../domain/entities/auth-user.entity';
 import { validatePassword } from '../../domain/policies/password-policy';
@@ -67,6 +68,12 @@ export class AuthService implements LoginUseCasePort, RegisterUseCasePort, Perfi
     const isMatch = await bcrypt.compare(pass, user.passwordHash);
     if (!isMatch) {
       throw new UnauthorizedException('Credenciales inválidas');
+    }
+
+    if (user.deletedAt) {
+      throw new ForbiddenException(
+        'Esta cuenta fue eliminada y se encuentra en periodo de retención de 30 días',
+      );
     }
 
     if (!user.active) {
@@ -250,7 +257,7 @@ export class AuthService implements LoginUseCasePort, RegisterUseCasePort, Perfi
 
   async solicitarRecuperacion(email: string): Promise<void> {
     const user = await this.userRepository.findByEmail(email);
-    if (!user || !user.active) {
+    if (!user || !user.active || user.deletedAt) {
       return;
     }
     // Cualquier fallo se calla: responder distinto revelaría que el correo existe
@@ -259,19 +266,42 @@ export class AuthService implements LoginUseCasePort, RegisterUseCasePort, Perfi
 
   async restablecerPassword(email: string, codigo: string, nuevaPassword: string): Promise<void> {
     const user = await this.userRepository.findByEmail(email);
-    if (!user || !user.active) {
+    if (!user || !user.active || user.deletedAt) {
       throw new BadRequestException('El código expiró o no existe. Solicita uno nuevo.');
     }
     await this.cambiarPassword(user.idUser, codigo, nuevaPassword);
   }
 
+  async verificarEliminacionCuenta(idUser: number): Promise<EstadoEliminacionCuenta> {
+    const user = await this.userRepository.findById(idUser);
+    if (!user || user.deletedAt) {
+      throw new NotFoundException('Usuario no encontrado');
+    }
+    const tandasPendientes = (await this.userRepository.obtenerTandasPendientes?.(idUser)) ?? [];
+    return {
+      puedeEliminar: user.role !== 'admin_global' && tandasPendientes.length === 0,
+      diasRetencion: 30,
+      tandasPendientes,
+    };
+  }
+
   async eliminarCuenta(idUser: number, password: string): Promise<void> {
     const user = await this.userRepository.findById(idUser);
-    if (!user) {
+    if (!user || user.deletedAt) {
       throw new NotFoundException('Usuario no encontrado');
     }
     if (user.role === 'admin_global') {
       throw new ForbiddenException('La cuenta de administrador global no se puede eliminar desde la app');
+    }
+    const pendientes = (await this.userRepository.obtenerTandasPendientes?.(idUser)) ?? [];
+    if (pendientes.length > 0) {
+      const nombres = pendientes
+        .slice(0, 3)
+        .map((t) => `"${t.name}" (${t.rol})`)
+        .join(', ');
+      throw new ConflictException(
+        `No puedes eliminar tu cuenta mientras tengas tandas sin concluir: ${nombres}. Podrás eliminarla cuando todas tus tandas hayan finalizado.`,
+      );
     }
     if (!(await bcrypt.compare(password, user.passwordHash))) {
       // 400 y no 401: un 401 con sesión activa haría que la app cierre la sesión

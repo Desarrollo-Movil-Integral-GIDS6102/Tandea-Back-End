@@ -40,8 +40,10 @@ export const PAGO_SERVICE_PORT = Symbol('PAGO_SERVICE_PORT');
 export interface PagoUseCasesPort {
   registrar(command: RegistrarPagoCommand): Promise<Pago>;
   obtenerPago(id: number): Promise<Pago>;
+  obtenerHistorialNumero?(idNumber: number, usuario: UsuarioAutenticado): Promise<Pago[]>;
   confirmar(id: number, usuario: UsuarioAutenticado): Promise<Pago>;
   rechazar(id: number, motivo: string, usuario: UsuarioAutenticado): Promise<Pago>;
+  cancelarPorParticipante?(id: number, motivo: string, usuario: UsuarioAutenticado): Promise<Pago>;
   confirmarOrganizador(id: number, usuario?: UsuarioAutenticado): Promise<Pago>;
   actualizarResultadoOcr(id: number, montoDetectado: number): Promise<Pago>;
 }

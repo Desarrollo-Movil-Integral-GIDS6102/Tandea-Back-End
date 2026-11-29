@@ -31,12 +31,15 @@ export interface MovimientoRecord {
   id: number;
   idNumber: number;
   numero: number;
+  turnNumber?: number;
   idUser: number | null;
   nombre: string | null;
   monto: number;
   transferAmount: number;
   cashAmount: number;
   estado: string;
+  motivoRechazo?: string | null;
+  evidenciaUrl?: string | null;
   /** created_at en UTC con microsegundos (mismo formato que CursorHistorial.fecha). */
   fecha: string;
 }

@@ -88,6 +88,22 @@ export class PagoController {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
+  // GET /pagos/numero/:idNumber/historial — Historial de intentos y comprobantes
+  // ─────────────────────────────────────────────────────────────────────────
+
+  @Get('numero/:idNumber/historial')
+  async obtenerHistorialNumero(
+    @Param('idNumber', ParseIntPipe) idNumber: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<{ statusCode: number; data: PagoResponseDto[] }> {
+    const pagos = (await this.pagoService.obtenerHistorialNumero?.(idNumber, user)) ?? [];
+    return {
+      statusCode: HttpStatus.OK,
+      data: pagos.map((p) => zPagoResponse.parse(toResponseDto(p))),
+    };
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
   // GET /pagos/:id — Obtener un pago por ID
   // ─────────────────────────────────────────────────────────────────────────
 
@@ -126,6 +142,25 @@ export class PagoController {
   ): Promise<PagoResponseDto> {
     const dto = zRechazarPago.parse(body ?? {});
     const pago = await this.pagoService.rechazar(id, dto.motivo, user);
+    return zPagoResponse.parse(toResponseDto(pago));
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // PATCH /pagos/:id/cancelar — El propio participante anula un pago PENDIENTE
+  // para subir un nuevo comprobante manteniendo el historial.
+  // ─────────────────────────────────────────────────────────────────────────
+
+  @Patch(':id/cancelar')
+  async cancelarPorParticipante(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<PagoResponseDto> {
+    const motivoRaw =
+      body && typeof body === 'object' && 'motivo' in body && typeof (body as any).motivo === 'string'
+        ? (body as any).motivo
+        : 'Reemplazado por el participante para adjuntar un nuevo comprobante';
+    const pago = await this.pagoService.cancelarPorParticipante!(id, motivoRaw, user);
     return zPagoResponse.parse(toResponseDto(pago));
   }
 

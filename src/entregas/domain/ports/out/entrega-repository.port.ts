@@ -27,6 +27,7 @@ export interface EntregaRecord {
   totalAmount: number;
   confirmedByAdmin: boolean;
   confirmedByRecipient: boolean;
+  rejectionReason?: string | null;
   status: string;
   evidenceUrl: string | null;
   createdAt: Date;
@@ -49,15 +50,19 @@ export interface NumeroDeLaVueltaRecord {
 
 /** Cuotas de una tanda que siguen sin cerrarse, contadas sobre `payment` (sin columnas cacheadas). */
 export interface CuotasPendientes {
-  /** Números con dueño que no tienen ningún pago PENDIENTE ni CONFIRMADO. */
+  /** Números de otros participantes que no tienen ningún pago PENDIENTE ni CONFIRMADO en el turno actual. */
   sinPago: number;
-  /** Números con dueño cuyo pago no está CONFIRMADO (incluye a los de `sinPago`). */
+  /** Números de otros participantes cuyo pago no está CONFIRMADO en el turno actual. */
   noConfirmadas: number;
+  /** Números en la tanda que pertenecen a quien cobra este turno (exentos en su día de cobro). */
+  numerosPropiosReceptor?: number;
+  /** Cuotas que quien cobra dejó sin pagar en turnos anteriores ya entregados. */
+  adeudosTurnosAnteriores?: number;
 }
 
 export interface EntregaRepositoryPort {
   buscarNumero(idNumber: number): Promise<NumeroParaEntrega | null>;
-  contarCuotasPendientes(idTanda: number): Promise<CuotasPendientes>;
+  contarCuotasPendientes(idTanda: number, idNumberTurno?: number): Promise<CuotasPendientes>;
   /** Todos los números (incluido el muerto) de la tanda en esa vuelta. */
   listarNumerosDeLaVuelta(idTanda: number, roundNumber: number): Promise<NumeroDeLaVueltaRecord[]>;
   /** Número de participante más bajo cuyo turno no se ha cerrado. */
@@ -67,5 +72,9 @@ export interface EntregaRepositoryPort {
   buscarPorId(idPayout: number): Promise<EntregaRecord | null>;
   /** Cierra el turno y finaliza la tanda si era el último; false si ya estaba cerrado. */
   confirmarRecepcion(idPayout: number): Promise<boolean>;
+  /** Marca la entrega PENDIENTE como RECHAZADA con motivo y reabre el turno para subir un nuevo comprobante. */
+  rechazarEntrega?(idPayout: number, motivo: string): Promise<boolean>;
+  /** Historial de entregas (confirmadas, pendientes y rechazadas) de un número. */
+  listarHistorialPorNumero?(idNumber: number): Promise<EntregaRecord[]>;
   crearDisputa(idTanda: number, idPayout: number, idReporter: number, motivo: string): Promise<void>;
 }

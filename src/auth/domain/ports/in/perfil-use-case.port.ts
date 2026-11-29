@@ -17,6 +17,19 @@ export interface ActualizarPerfilCommand {
   gender?: string | null;
 }
 
+export interface TandaPendienteUsuario {
+  idTanda: number;
+  name: string;
+  status: string;
+  rol: 'organizador' | 'participante';
+}
+
+export interface EstadoEliminacionCuenta {
+  puedeEliminar: boolean;
+  diasRetencion: number;
+  tandasPendientes: TandaPendienteUsuario[];
+}
+
 export interface PerfilUseCasePort {
   obtenerPerfil(idUser: number): Promise<PerfilUsuario>;
   actualizarPerfil(idUser: number, command: ActualizarPerfilCommand): Promise<PerfilUsuario>;
@@ -26,9 +39,11 @@ export interface PerfilUseCasePort {
   /** Olvidé mi contraseña: nunca revela si el correo está registrado. */
   solicitarRecuperacion(email: string): Promise<void>;
   restablecerPassword(email: string, codigo: string, nuevaPassword: string): Promise<void>;
+  /** Verifica si la cuenta tiene tandas sin concluir antes de permitir el borrado lógico. */
+  verificarEliminacionCuenta(idUser: number): Promise<EstadoEliminacionCuenta>;
   /**
-   * Elimina la cuenta y sus datos (exige la contraseña). Las tandas que organiza se borran;
-   * en las demás, el usuario deja de participar. No aplica al administrador global.
+   * Realiza el borrado lógico de la cuenta con retención de 30 días, bloqueando
+   * si el usuario aún organiza o participa en tandas no concluidas. Las tandas nunca se borran.
    */
   eliminarCuenta(idUser: number, password: string): Promise<void>;
 }

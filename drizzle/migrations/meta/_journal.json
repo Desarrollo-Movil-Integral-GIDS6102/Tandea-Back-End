@@ -57,6 +57,13 @@
       "when": 1794774703709,
       "tag": "0008_payment_cobertura_numero_muerto",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795900000000,
+      "tag": "0009_turnos_rechazos_y_retencion",
+      "breakpoints": true
     }
   ]
 }

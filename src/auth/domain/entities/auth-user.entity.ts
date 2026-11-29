@@ -10,5 +10,6 @@ export class AuthUserEntity {
     public readonly active: boolean,
     public readonly age?: number | null,
     public readonly gender?: string | null,
+    public readonly deletedAt?: Date | null,
   ) {}
 }

@@ -25,7 +25,11 @@ import {
   comprobanteMultipartOptions,
   validarComprobante,
 } from '../../../../../pagos/infrastructure/adapters/in/http/multipart/comprobante.file';
-import { zRegistrarEntrega, zReportarProblema } from '../../../../application/dtos/entrega.dto';
+import {
+  zRegistrarEntrega,
+  zRechazarEntrega,
+  zReportarProblema,
+} from '../../../../application/dtos/entrega.dto';
 import {
   ENTREGA_USE_CASES_PORT,
   type EntregaUseCasesPort,
@@ -62,6 +66,18 @@ export class EntregaController {
     return { statusCode: HttpStatus.CREATED, data };
   }
 
+  /** GET /entregas/numero/:idNumber/historial */
+  @Get('numero/:idNumber/historial')
+  async listarHistorialNumero(
+    @Param('idNumber', ParseIntPipe) idNumber: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return {
+      statusCode: HttpStatus.OK,
+      data: (await this.entregas.listarHistorialNumero?.(idNumber, user)) ?? [],
+    };
+  }
+
   /** GET /entregas/:id */
   @Get(':id')
   async obtener(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
@@ -75,6 +91,25 @@ export class EntregaController {
   @Patch(':id/confirmar')
   async confirmar(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
     return { statusCode: HttpStatus.OK, data: await this.entregas.confirmar(id, user) };
+  }
+
+  /**
+   * PATCH /entregas/:id/rechazar
+   * El receptor o el organizador rechazan una entrega pendiente con motivo,
+   * reabriendo el turno para subir un nuevo comprobante sin borrar el historial.
+   */
+  @Patch(':id/rechazar')
+  async rechazar(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: unknown,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const { motivo } = zRechazarEntrega.parse(body ?? {});
+    return {
+      statusCode: HttpStatus.OK,
+      mensaje: 'Entrega rechazada. El organizador puede subir un nuevo comprobante.',
+      data: await this.entregas.rechazar!(id, motivo, user),
+    };
   }
 
   /**

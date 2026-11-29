@@ -7,8 +7,14 @@ import type { PeriodicidadTanda } from '../../../../tandas/domain/services/calcu
  */
 export interface NumeroConCuota {
   idNumber: number;
+  numberValue?: number;
   idUser: number | null;
   roundNumber: number;
+  turnoVigente?: {
+    idNumber: number;
+    numberValue: number;
+    idUser: number | null;
+  } | null;
   tanda: {
     idTanda: number;
     contributionAmount: number;
@@ -48,10 +54,14 @@ export interface PagoRepositoryPort {
   buscarNumeroConCuota(idNumber: number): Promise<NumeroConCuota | null>;
 
   /**
-   * Indica si el número ya tiene un pago pendiente o confirmado
-   * (un número pertenece a una sola vuelta, así que equivale a "esta vuelta").
+   * Indica si el número ya tiene un pago pendiente o confirmado en el turno indicado.
    */
-  existePagoActivo(idNumber: number): Promise<boolean>;
+  existePagoActivo(idNumber: number, turnNumber?: number): Promise<boolean>;
+
+  /**
+   * Lista todos los intentos de pago (incluyendo rechazados y sus comprobantes) de un número, del más reciente al más antiguo.
+   */
+  listarPorNumero?(idNumber: number): Promise<Pago[]>;
 
   /**
    * Busca un pago por su identificador (`id_payment`).

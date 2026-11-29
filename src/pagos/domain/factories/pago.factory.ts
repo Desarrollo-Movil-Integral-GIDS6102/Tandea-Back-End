@@ -6,6 +6,7 @@ export interface CrearPagoFactoryDto {
   idPayment?: number;
   id?: string;
   idNumber: number;
+  turnNumber?: number;
   metodoPago: MetodoPago | string;
   totalAmount?: number;
   monto?: number;
@@ -84,6 +85,7 @@ export class PagoFactory {
       idPayment: dto.idPayment,
       id: dto.id,
       idNumber: dto.idNumber,
+      turnNumber: dto.turnNumber ?? 1,
       transferAmount,
       cashAmount,
       totalAmount,

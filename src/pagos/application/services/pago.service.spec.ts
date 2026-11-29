@@ -70,6 +70,7 @@ describe('PagoService', () => {
       update: vi.fn(async (pago: Pago) => pago),
       buscarNumeroConCuota: vi.fn().mockResolvedValue(numero()),
       existePagoActivo: vi.fn().mockResolvedValue(false),
+      listarPorNumero: vi.fn().mockResolvedValue([]),
     };
     storage = { subir: vi.fn().mockResolvedValue(URL_COMPROBANTE) };
     ocr = { verificarMonto: vi.fn().mockResolvedValue({ montoDetectado: null, coincide: false }) };
@@ -364,6 +365,93 @@ describe('PagoService', () => {
 
         expect(pago.idPayment).toBe(45);
       });
+
+      it('exime de pagar todos los números del usuario cuando es su turno de cobrar', async () => {
+        repo.buscarNumeroConCuota.mockResolvedValue(
+          numero({
+            turnoVigente: { idNumber: 99, numberValue: 2, idUser: ID_USER },
+          }),
+        );
+
+        await expect(registrar()).rejects.toThrowError(/exentos de pago en este turno/);
+        expect(storage.subir).not.toHaveBeenCalled();
+        expect(repo.create).not.toHaveBeenCalled();
+      });
+
+      it('registra el pago para el turno vigente cuando quien cobra es otro participante', async () => {
+        repo.buscarNumeroConCuota.mockResolvedValue(
+          numero({
+            turnoVigente: { idNumber: 99, numberValue: 3, idUser: 555 },
+          }),
+        );
+
+        await registrar();
+
+        expect(repo.existePagoActivo).toHaveBeenCalledWith(ID_NUMBER, 3);
+        expect(pagoGuardado().turnNumber).toBe(3);
+      });
+    });
+  });
+
+  describe('PagoService.cancelarPorParticipante e historial', () => {
+    const participante: UsuarioAutenticado = {
+      idUser: ID_USER,
+      email: 'user@tandea.test',
+      role: 'usuario',
+    };
+
+    it('permite al participante cancelar su pago PENDIENTE para subir un nuevo comprobante conservando historial', async () => {
+      const pago = Pago.reconstitute({
+        idPayment: 77,
+        idNumber: ID_NUMBER,
+        turnNumber: 1,
+        metodoPago: 'transferencia',
+        totalAmount: 1000,
+        transferAmount: 1000,
+        cashAmount: 0,
+        status: 'PENDIENTE',
+        confirmedByParticipant: true,
+        confirmedByAdmin: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      repo.findById.mockResolvedValue(pago);
+
+      const actualizado = await service.cancelarPorParticipante(
+        77,
+        'Me equivoqué de captura',
+        participante,
+      );
+
+      expect(actualizado.status).toBe('RECHAZADO');
+      expect(actualizado.rejectionReason).toBe('Me equivoqué de captura');
+      expect(repo.update).toHaveBeenCalledOnce();
+    });
+
+    it('impide que otro usuario cancele un pago ajeno', async () => {
+      const pago = Pago.reconstitute({
+        idPayment: 77,
+        idNumber: ID_NUMBER,
+        turnNumber: 1,
+        metodoPago: 'transferencia',
+        totalAmount: 1000,
+        transferAmount: 1000,
+        cashAmount: 0,
+        status: 'PENDIENTE',
+        confirmedByParticipant: true,
+        confirmedByAdmin: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      repo.findById.mockResolvedValue(pago);
+
+      await expect(
+        service.cancelarPorParticipante(77, 'Intento ajeno', {
+          idUser: 888,
+          email: 'otro@tandea.test',
+          role: 'usuario',
+        }),
+      ).rejects.toThrowError(UsuarioNoAutorizadoError);
     });
   });
 

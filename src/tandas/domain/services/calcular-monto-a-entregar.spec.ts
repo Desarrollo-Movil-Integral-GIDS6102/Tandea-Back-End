@@ -44,4 +44,57 @@ describe('calcularMontoAEntregar (AP-10)', () => {
     expect(r.descuento).toBe(33.33);
     expect(r.montoAEntregar).toBe(66.66);
   });
+
+  describe('exención de números propios y adeudos de turnos anteriores', () => {
+    it('descuenta todos los números propios de quien cobra (ej. tanda $5,000 con 2 números propios -> recibe $3,000)', () => {
+      const r = calcularMontoAEntregar({
+        montoCuota: 1000,
+        numParticipantes: 5,
+        cuotasNoConfirmadas: 0,
+        numerosPropiosReceptor: 2,
+        adeudosTurnosAnteriores: 0,
+      });
+
+      expect(r).toEqual({
+        totalTurno: 5000,
+        descuento: 2000,
+        montoAEntregar: 3000,
+        cuotasNoConfirmadas: 0,
+        numerosPropiosReceptor: 2,
+        descuentoNumerosPropios: 2000,
+        adeudosTurnosAnteriores: 0,
+        descuentoAdeudosAnteriores: 0,
+        descuentoCuotasNoConfirmadas: 0,
+      });
+    });
+
+    it('descuenta número propio más adeudos de turnos anteriores (ej. tanda $5,000, 1 número propio + 1 adeudo previo -> recibe $3,000)', () => {
+      const r = calcularMontoAEntregar({
+        montoCuota: 1000,
+        numParticipantes: 5,
+        cuotasNoConfirmadas: 0,
+        numerosPropiosReceptor: 1,
+        adeudosTurnosAnteriores: 1,
+      });
+
+      expect(r.totalTurno).toBe(5000);
+      expect(r.descuentoNumerosPropios).toBe(1000);
+      expect(r.descuentoAdeudosAnteriores).toBe(1000);
+      expect(r.descuento).toBe(2000);
+      expect(r.montoAEntregar).toBe(3000);
+    });
+
+    it('combina números propios, adeudos previos y cuotas no confirmadas de terceros sin bajar de cero', () => {
+      const r = calcularMontoAEntregar({
+        montoCuota: 1000,
+        numParticipantes: 5,
+        cuotasNoConfirmadas: 1,
+        numerosPropiosReceptor: 2,
+        adeudosTurnosAnteriores: 1,
+      });
+
+      expect(r.montoAEntregar).toBe(1000);
+      expect(r.descuento).toBe(4000);
+    });
+  });
 });

@@ -147,10 +147,22 @@ describe.skipIf(!testDbUrl)('Flujo completo de una tanda (Integración)', () => 
     expect(await estadoTanda()).toBe('ACTIVA');
   });
 
-  it('el organizador ve en el seguimiento quién pagó y puede confirmarlo', async () => {
+  it('exime de pagar a quien cobra el turno vigente y el organizador confirma a los demás', async () => {
+    // En el turno #1 cobra participantes[0]: está exento de pago en este turno
+    await expect(
+      pagos.registrar({
+        idUser: participantes[0],
+        idNumber: (await numeroDe(1)).idNumber,
+        metodoPago: 'efectivo',
+        cashAmount: 100,
+        comprobante: null,
+      }),
+    ).rejects.toThrow('exentos de pago en este turno');
+
+    // Paga participantes[1] (#2)
     const pago = await pagos.registrar({
-      idUser: participantes[0],
-      idNumber: (await numeroDe(1)).idNumber,
+      idUser: participantes[1],
+      idNumber: (await numeroDe(2)).idNumber,
       metodoPago: 'efectivo',
       cashAmount: 100,
       comprobante: null,
@@ -159,18 +171,21 @@ describe.skipIf(!testDbUrl)('Flujo completo de una tanda (Integración)', () => 
     let seguimiento = await tandas.obtenerSeguimiento(idTanda, organizador, 'usuario');
     expect(seguimiento.participantes[0]).toMatchObject({
       numberValue: 1,
+      exentoPorCobro: true,
+    });
+    expect(seguimiento.participantes[1]).toMatchObject({
+      numberValue: 2,
       estadoPago: 'PENDIENTE',
       idPayment: pago.idPayment,
     });
-    expect(seguimiento.participantes[1].idPayment).toBeNull();
 
     await pagos.confirmar(pago.idPayment!, { idUser: organizador, role: 'usuario' } as never);
 
     seguimiento = await tandas.obtenerSeguimiento(idTanda, organizador, 'usuario');
-    expect(seguimiento.participantes[0].estadoPago).toBe('CONFIRMADO');
+    expect(seguimiento.participantes[1].estadoPago).toBe('CONFIRMADO');
 
-    const detalle = await tandas.obtenerTandaPorId(idTanda, participantes[0], 'usuario');
-    expect(detalle.misNumeros?.[0]).toMatchObject({ numberValue: 1, estadoPago: 'CONFIRMADO' });
+    const detalle = await tandas.obtenerTandaPorId(idTanda, participantes[1], 'usuario');
+    expect(detalle.misNumeros?.[0]).toMatchObject({ numberValue: 2, estadoPago: 'CONFIRMADO' });
   });
 
   it('no deja entregar un turno que no es el vigente', async () => {
@@ -178,44 +193,43 @@ describe.skipIf(!testDbUrl)('Flujo completo de una tanda (Integración)', () => 
 
     await expect(
       entregas.registrar(
-        { idNumber: numero.idNumber, transferAmount: 300, cashAmount: 0, evidencia },
+        { idNumber: numero.idNumber, transferAmount: 200, cashAmount: 0, evidencia },
         comoOrganizador(),
       ),
     ).rejects.toThrow('Aún no es el turno del número #2');
   });
 
-  it('con cuotas sin confirmar solo se entrega lo confirmado; cuando todos pagan se entrega el total', async () => {
+  it('descuenta el número propio del receptor y las cuotas sin confirmar de terceros', async () => {
     const numero = await numeroDe(1);
 
-    // Solo el #1 tiene su pago confirmado: las otras 2 cuotas se descuentan (AP-10)
+    // #1 es propio (descuento 100), #2 está confirmado (100), #3 sin confirmar (descuento 100) -> monto neto 100
     await expect(
       entregas.registrar(
-        { idNumber: numero.idNumber, transferAmount: 300, cashAmount: 0, evidencia },
+        { idNumber: numero.idNumber, transferAmount: 200, cashAmount: 0, evidencia },
         comoOrganizador(),
       ),
-    ).rejects.toThrow('deben sumar 100.00 (el total del turno menos 2 cuotas no confirmadas)');
+    ).rejects.toThrow('deben sumar 100.00');
 
-    for (const [i, valor] of [[1, 2], [2, 3]]) {
-      const pago = await pagos.registrar({
-        idUser: participantes[i],
-        idNumber: (await numeroDe(valor)).idNumber,
-        metodoPago: 'efectivo',
-        cashAmount: 100,
-        comprobante: null,
-      });
-      await pagos.confirmar(pago.idPayment!, { idUser: organizador, role: 'usuario' } as never);
-    }
+    // Ahora paga y se confirma #3 -> monto neto a entregar a #1 = 200 (300 - 100 de su número propio)
+    const pago3 = await pagos.registrar({
+      idUser: participantes[2],
+      idNumber: (await numeroDe(3)).idNumber,
+      metodoPago: 'efectivo',
+      cashAmount: 100,
+      comprobante: null,
+    });
+    await pagos.confirmar(pago3.idPayment!, { idUser: organizador, role: 'usuario' } as never);
   });
 
-  it('registra la entrega con evidencia y queda esperando al receptor', async () => {
+  it('registra la entrega con evidencia (descontando número propio) y queda esperando al receptor', async () => {
     const numero = await numeroDe(1);
 
     const entrega = await entregas.registrar(
-      { idNumber: numero.idNumber, transferAmount: 200, cashAmount: 100, evidencia },
+      { idNumber: numero.idNumber, transferAmount: 150, cashAmount: 50, evidencia },
       comoOrganizador(),
     );
 
-    expect(entrega).toMatchObject({ totalAmount: 300, status: 'PENDIENTE', confirmedByAdmin: true });
+    expect(entrega).toMatchObject({ totalAmount: 200, status: 'PENDIENTE', confirmedByAdmin: true });
     expect((await numeroDe(1)).status).toBe('ENTREGA_PENDIENTE_CONFIRMACION');
     const evidencias = await db
       .select()
@@ -225,7 +239,7 @@ describe.skipIf(!testDbUrl)('Flujo completo de una tanda (Integración)', () => 
 
     await expect(
       entregas.registrar(
-        { idNumber: numero.idNumber, transferAmount: 300, cashAmount: 0, evidencia },
+        { idNumber: numero.idNumber, transferAmount: 200, cashAmount: 0, evidencia },
         comoOrganizador(),
       ),
     ).rejects.toThrow('ya tiene una entrega');
@@ -252,9 +266,22 @@ describe.skipIf(!testDbUrl)('Flujo completo de una tanda (Integración)', () => 
 
   it('al cerrar el último turno la tanda queda FINALIZADA', async () => {
     for (const [i, valor] of [[1, 2], [2, 3]]) {
+      // Pagan los otros 2 participantes del turno vigente
+      for (const [idxOtro, valorOtro] of [[0, 1], [1, 2], [2, 3]]) {
+        if (valorOtro === valor) continue;
+        const p = await pagos.registrar({
+          idUser: participantes[idxOtro],
+          idNumber: (await numeroDe(valorOtro)).idNumber,
+          metodoPago: 'efectivo',
+          cashAmount: 100,
+          comprobante: null,
+        });
+        await pagos.confirmar(p.idPayment!, { idUser: organizador, role: 'usuario' } as never);
+      }
+
       const numero = await numeroDe(valor);
       const entrega = await entregas.registrar(
-        { idNumber: numero.idNumber, transferAmount: 300, cashAmount: 0, evidencia },
+        { idNumber: numero.idNumber, transferAmount: 200, cashAmount: 0, evidencia },
         comoOrganizador(),
       );
       await entregas.confirmar(entrega.idPayout, { idUser: participantes[i], role: 'usuario' });

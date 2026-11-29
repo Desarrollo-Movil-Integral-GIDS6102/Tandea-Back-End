@@ -10,6 +10,7 @@ import {
   desc,
   asc,
   isNull,
+  ne,
   count,
   inArray,
   SQL,
@@ -21,6 +22,7 @@ import {
   numberTable,
   paymentTable,
   payoutTable,
+  evidenceTable,
   platformConfigTable,
   userTable,
 } from '../../../../../database/tandea.schema';
@@ -403,7 +405,71 @@ export class DrizzleTandaRepository
     return Number(res?.total || 0);
   }
 
+  private async obtenerTurnoVigenteRow(
+    idTanda: number,
+  ): Promise<{ idNumber: number; numberValue: number; idUser: number | null } | null> {
+    const [vigente] = await this.db
+      .select({
+        idNumber: numberTable.idNumber,
+        numberValue: numberTable.numberValue,
+        idUser: numberTable.idUser,
+      })
+      .from(numberTable)
+      .where(
+        and(
+          eq(numberTable.idTanda, idTanda),
+          eq(numberTable.isDeadNumber, false),
+          gte(numberTable.numberValue, 1),
+          ne(numberTable.status, 'ENTREGADO'),
+          isNull(numberTable.deletedAt),
+        ),
+      )
+      .orderBy(asc(numberTable.numberValue))
+      .limit(1);
+
+    return vigente ?? null;
+  }
+
+  async contarAdeudosReceptor(
+    idTanda: number,
+    idUserReceptor: number,
+    turnNumberActual: number,
+  ): Promise<number> {
+    const res = await this.db.execute(sql`
+      SELECT count(*)::int AS faltantes
+      FROM "number" prev_turn
+      CROSS JOIN "number" my_num
+      WHERE prev_turn.id_tanda = ${idTanda}
+        AND prev_turn.is_dead_number = false
+        AND prev_turn.deleted_at IS NULL
+        AND prev_turn.status = 'ENTREGADO'
+        AND prev_turn.number_value < ${turnNumberActual}
+        AND (prev_turn.id_user IS NULL OR prev_turn.id_user <> ${idUserReceptor})
+        AND my_num.id_tanda = ${idTanda}
+        AND my_num.is_dead_number = false
+        AND my_num.deleted_at IS NULL
+        AND my_num.id_user = ${idUserReceptor}
+        AND NOT EXISTS (
+          SELECT 1 FROM "payment" p
+          WHERE p.id_number = my_num.id_number
+            AND p.turn_number = prev_turn.number_value
+            AND p.status = 'CONFIRMADO'
+            AND p.id_dead_number IS NULL
+        )
+    `);
+    const fila = res.rows?.[0] as { faltantes?: number } | undefined;
+    return Number(fila?.faltantes ?? 0);
+  }
+
   async countNumbersWithoutPayment(idTanda: number, idUser?: number): Promise<number> {
+    const vigente = await this.obtenerTurnoVigenteRow(idTanda);
+    if (!vigente) {
+      return 0;
+    }
+    if (idUser !== undefined && vigente.idUser !== null && vigente.idUser === idUser) {
+      return 0;
+    }
+
     const [res] = await this.db
       .select({ total: count() })
       .from(numberTable)
@@ -411,6 +477,7 @@ export class DrizzleTandaRepository
         paymentTable,
         and(
           eq(paymentTable.idNumber, numberTable.idNumber),
+          eq(paymentTable.turnNumber, vigente.numberValue),
           inArray(paymentTable.status, ['PENDIENTE', 'CONFIRMADO']),
         ),
       )
@@ -420,6 +487,7 @@ export class DrizzleTandaRepository
           eq(numberTable.isDeadNumber, false),
           isNull(numberTable.deletedAt),
           isNull(paymentTable.idPayment),
+          vigente.idUser !== null ? ne(numberTable.idUser, vigente.idUser) : undefined,
           idUser !== undefined ? eq(numberTable.idUser, idUser) : undefined,
         ),
       );
@@ -428,6 +496,16 @@ export class DrizzleTandaRepository
   }
 
   async findNumbersByTanda(idTanda: number): Promise<NumberRecord[]> {
+    const [tandaRow] = await this.db
+      .select({ status: tandaTable.status })
+      .from(tandaTable)
+      .where(eq(tandaTable.idTanda, idTanda))
+      .limit(1);
+
+    const vigente = await this.obtenerTurnoVigenteRow(idTanda);
+    const turnActual = vigente?.numberValue ?? 1;
+    const esActiva = tandaRow?.status === 'ACTIVA';
+
     const rows = await this.db
       .select({
         idNumber: numberTable.idNumber,
@@ -440,29 +518,9 @@ export class DrizzleTandaRepository
         userName: userTable.name,
         userLastName: userTable.lastName,
         userEmail: userTable.email,
-        idPayment: paymentTable.idPayment,
-        idDeadNumber: paymentTable.idDeadNumber,
-        estadoPago: paymentTable.status,
-        montoPagado: paymentTable.totalAmount,
-        fechaPago: paymentTable.createdAt,
-        idPayout: payoutTable.idPayout,
       })
       .from(numberTable)
       .leftJoin(userTable, eq(numberTable.idUser, userTable.idUser))
-      .leftJoin(
-        paymentTable,
-        and(
-          eq(paymentTable.idNumber, numberTable.idNumber),
-          inArray(paymentTable.status, ['PENDIENTE', 'CONFIRMADO']),
-        ),
-      )
-      .leftJoin(
-        payoutTable,
-        and(
-          eq(payoutTable.idNumber, numberTable.idNumber),
-          inArray(payoutTable.status, ['PENDIENTE', 'CONFIRMADO']),
-        ),
-      )
       .where(
         and(
           eq(numberTable.idTanda, idTanda),
@@ -471,24 +529,87 @@ export class DrizzleTandaRepository
       )
       .orderBy(asc(numberTable.roundNumber), asc(numberTable.numberValue));
 
-    return rows.map((r) => ({
-      idNumber: r.idNumber,
-      idTanda: r.idTanda,
-      roundNumber: r.roundNumber,
-      numberValue: r.numberValue,
-      idUser: r.idUser,
-      isDeadNumber: r.isDeadNumber,
-      status: r.status,
-      userName: r.userName,
-      userLastName: r.userLastName,
-      userEmail: r.userEmail,
-      idPayment: r.idPayment,
-      cubiertoPorNumeroMuerto: r.idDeadNumber !== null,
-      estadoPago: r.estadoPago,
-      montoPagado: r.montoPagado === null ? null : Number(r.montoPagado),
-      fechaPago: r.fechaPago,
-      idPayout: r.idPayout,
-    }));
+    if (rows.length === 0) {
+      return [];
+    }
+
+    const idNumbers = rows.map((r) => r.idNumber);
+
+    const [pagosTurno, entregas] = await Promise.all([
+      this.db
+        .select({
+          idPayment: paymentTable.idPayment,
+          idNumber: paymentTable.idNumber,
+          idDeadNumber: paymentTable.idDeadNumber,
+          status: paymentTable.status,
+          totalAmount: paymentTable.totalAmount,
+          rejectionReason: paymentTable.rejectionReason,
+          createdAt: paymentTable.createdAt,
+        })
+        .from(paymentTable)
+        .where(
+          and(
+            inArray(paymentTable.idNumber, idNumbers),
+            eq(paymentTable.turnNumber, turnActual),
+          ),
+        )
+        .orderBy(desc(paymentTable.createdAt), desc(paymentTable.idPayment)),
+      this.db
+        .select({
+          idPayout: payoutTable.idPayout,
+          idNumber: payoutTable.idNumber,
+          status: payoutTable.status,
+          rejectionReason: payoutTable.rejectionReason,
+          createdAt: payoutTable.createdAt,
+        })
+        .from(payoutTable)
+        .where(inArray(payoutTable.idNumber, idNumbers))
+        .orderBy(desc(payoutTable.createdAt), desc(payoutTable.idPayout)),
+    ]);
+
+    return rows.map((r) => {
+      const pagosNum = pagosTurno.filter((p) => p.idNumber === r.idNumber);
+      const pagoActivo = pagosNum.find((p) => p.status === 'PENDIENTE' || p.status === 'CONFIRMADO');
+      const ultimoRechazado = !pagoActivo ? pagosNum.find((p) => p.status === 'RECHAZADO') : undefined;
+
+      const entregasNum = entregas.filter((e) => e.idNumber === r.idNumber);
+      const entregaActiva = entregasNum.find((e) => e.status === 'PENDIENTE' || e.status === 'CONFIRMADO');
+      const ultimaEntregaRechazada = !entregaActiva
+        ? entregasNum.find((e) => e.status === 'RECHAZADO')
+        : undefined;
+
+      const exentoPorCobro = Boolean(
+        esActiva &&
+          !r.isDeadNumber &&
+          vigente &&
+          vigente.idUser !== null &&
+          r.idUser === vigente.idUser,
+      );
+
+      return {
+        idNumber: r.idNumber,
+        idTanda: r.idTanda,
+        roundNumber: r.roundNumber,
+        numberValue: r.numberValue,
+        idUser: r.idUser,
+        isDeadNumber: r.isDeadNumber,
+        status: r.status,
+        userName: r.userName,
+        userLastName: r.userLastName,
+        userEmail: r.userEmail,
+        exentoPorCobro,
+        idPayment: pagoActivo?.idPayment ?? null,
+        cubiertoPorNumeroMuerto: pagoActivo ? pagoActivo.idDeadNumber !== null : false,
+        estadoPago: pagoActivo?.status ?? (ultimoRechazado ? 'RECHAZADO' : null),
+        montoPagado: pagoActivo?.totalAmount != null ? Number(pagoActivo.totalAmount) : null,
+        fechaPago: pagoActivo?.createdAt ?? null,
+        idUltimoPagoRechazado: ultimoRechazado?.idPayment ?? null,
+        motivoRechazoPago: ultimoRechazado?.rejectionReason ?? null,
+        idPayout: entregaActiva?.idPayout ?? null,
+        idUltimaEntregaRechazada: ultimaEntregaRechazada?.idPayout ?? null,
+        motivoRechazoEntrega: ultimaEntregaRechazada?.rejectionReason ?? null,
+      };
+    });
   }
 
 
@@ -614,6 +735,14 @@ export class DrizzleTandaRepository
   ): Promise<MovimientoRecord[]> {
     const tabla = tipo === 'PAGO' ? paymentTable : payoutTable;
     const id = tipo === 'PAGO' ? paymentTable.idPayment : payoutTable.idPayout;
+    const turnExpr =
+      tipo === 'PAGO'
+        ? sql<number>`${paymentTable.turnNumber}`
+        : sql<number>`${numberTable.numberValue}`;
+    const evidenciaExpr =
+      tipo === 'PAGO'
+        ? sql<string | null>`(SELECT e.file_url FROM ${evidenceTable} e WHERE e.id_payment = ${paymentTable.idPayment} ORDER BY e.created_at DESC LIMIT 1)`
+        : sql<string | null>`(SELECT e.file_url FROM ${evidenceTable} e WHERE e.id_payout = ${payoutTable.idPayout} ORDER BY e.created_at DESC LIMIT 1)`;
     const fecha = sql<string>`to_char(${tabla.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
     const condiciones: SQL[] = [eq(numberTable.idTanda, idTanda)];
@@ -629,6 +758,7 @@ export class DrizzleTandaRepository
         id,
         idNumber: numberTable.idNumber,
         numero: numberTable.numberValue,
+        turnNumber: turnExpr,
         idUser: numberTable.idUser,
         name: userTable.name,
         lastName: userTable.lastName,
@@ -636,6 +766,8 @@ export class DrizzleTandaRepository
         transferAmount: tabla.transferAmount,
         cashAmount: tabla.cashAmount,
         estado: tabla.status,
+        motivoRechazo: tabla.rejectionReason,
+        evidenciaUrl: evidenciaExpr,
         fecha,
       })
       .from(tabla)
@@ -650,12 +782,15 @@ export class DrizzleTandaRepository
       id: r.id,
       idNumber: r.idNumber,
       numero: r.numero,
+      turnNumber: Number(r.turnNumber ?? r.numero),
       idUser: r.idUser,
       nombre: [r.name, r.lastName].filter(Boolean).join(' ') || null,
       monto: Number(r.monto),
       transferAmount: Number(r.transferAmount),
       cashAmount: Number(r.cashAmount),
       estado: r.estado,
+      motivoRechazo: r.motivoRechazo ?? null,
+      evidenciaUrl: r.evidenciaUrl ?? null,
       fecha: r.fecha,
     }));
   }

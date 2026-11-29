@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, count, eq, gte, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DATABASE_TOKEN } from '../../../../../common/tokens';
 import {
@@ -48,32 +48,104 @@ export class DrizzleEntregaRepository implements EntregaRepositoryPort {
     return row ? { ...row, contributionAmount: Number(row.contributionAmount) } : null;
   }
 
-  async contarCuotasPendientes(idTanda: number): Promise<CuotasPendientes> {
+  async contarCuotasPendientes(idTanda: number, idNumberTurno?: number): Promise<CuotasPendientes> {
+    // 1. Identificar el turno vigente (o el número indicado) para conocer quién cobra y qué número de turno es
+    const [turnoRow] = await this.db
+      .select({
+        idNumber: numberTable.idNumber,
+        numberValue: numberTable.numberValue,
+        idUser: numberTable.idUser,
+      })
+      .from(numberTable)
+      .where(
+        idNumberTurno !== undefined
+          ? and(eq(numberTable.idNumber, idNumberTurno), isNull(numberTable.deletedAt))
+          : this.turnoAbierto(idTanda),
+      )
+      .orderBy(asc(numberTable.numberValue))
+      .limit(1);
+
+    const turnNumber = turnoRow?.numberValue ?? 1;
+    const idUserReceptor = turnoRow?.idUser ?? null;
+
+    // 2. Contar cuántos números en esta tanda pertenecen a quien cobra este turno (exentos hoy)
+    let numerosPropiosReceptor = 0;
+    let adeudosTurnosAnteriores = 0;
+
+    if (idUserReceptor !== null) {
+      const [propiosRow] = await this.db
+        .select({ total: count() })
+        .from(numberTable)
+        .where(
+          and(
+            eq(numberTable.idTanda, idTanda),
+            eq(numberTable.isDeadNumber, false),
+            eq(numberTable.idUser, idUserReceptor),
+            isNull(numberTable.deletedAt),
+          ),
+        );
+      numerosPropiosReceptor = Number(propiosRow?.total ?? 0);
+
+      // 3. Contar adeudos de quien cobra en turnos anteriores ya entregados donde NO le tocó cobrar a él
+      const adeudosRes = await this.db.execute(sql`
+        SELECT count(*)::int AS faltantes
+        FROM "number" prev_turn
+        CROSS JOIN "number" my_num
+        WHERE prev_turn.id_tanda = ${idTanda}
+          AND prev_turn.is_dead_number = false
+          AND prev_turn.deleted_at IS NULL
+          AND prev_turn.status = 'ENTREGADO'
+          AND prev_turn.number_value < ${turnNumber}
+          AND (prev_turn.id_user IS NULL OR prev_turn.id_user <> ${idUserReceptor})
+          AND my_num.id_tanda = ${idTanda}
+          AND my_num.is_dead_number = false
+          AND my_num.deleted_at IS NULL
+          AND my_num.id_user = ${idUserReceptor}
+          AND NOT EXISTS (
+            SELECT 1 FROM "payment" p
+            WHERE p.id_number = my_num.id_number
+              AND p.turn_number = prev_turn.number_value
+              AND p.status = 'CONFIRMADO'
+              AND p.id_dead_number IS NULL
+          )
+      `);
+      const primeraFila = (adeudosRes.rows?.[0] as { faltantes?: number } | undefined);
+      adeudosTurnosAnteriores = Number(primeraFila?.faltantes ?? 0);
+    }
+
+    // 4. Contar cuotas pendientes / no confirmadas solo de los OTROS participantes en este turno
+    const condicionesOtros = [
+      eq(numberTable.idTanda, idTanda),
+      eq(numberTable.isDeadNumber, false),
+      isNotNull(numberTable.idUser),
+      isNull(numberTable.deletedAt),
+      ...(idUserReceptor !== null ? [ne(numberTable.idUser, idUserReceptor)] : []),
+    ];
+
     const [fila] = await this.db
       .select({
-        // Columnas escritas completas: en un select de una sola tabla Drizzle no las califica y
-        // el exists compararía el pago consigo mismo
         sinPago: sql<number>`count(*) filter (where not exists (
           select 1 from "payment" as p
           where p."id_number" = "number"."id_number"
+            and p."turn_number" = ${turnNumber}
             and p."status" in ('PENDIENTE', 'CONFIRMADO')
         ))`.mapWith(Number),
         noConfirmadas: sql<number>`count(*) filter (where not exists (
           select 1 from "payment" as p
           where p."id_number" = "number"."id_number"
+            and p."turn_number" = ${turnNumber}
             and p."status" = 'CONFIRMADO'
         ))`.mapWith(Number),
       })
       .from(numberTable)
-      .where(
-        and(
-          eq(numberTable.idTanda, idTanda),
-          eq(numberTable.isDeadNumber, false),
-          isNotNull(numberTable.idUser),
-          isNull(numberTable.deletedAt),
-        ),
-      );
-    return { sinPago: fila?.sinPago ?? 0, noConfirmadas: fila?.noConfirmadas ?? 0 };
+      .where(and(...condicionesOtros));
+
+    return {
+      sinPago: fila?.sinPago ?? 0,
+      noConfirmadas: fila?.noConfirmadas ?? 0,
+      numerosPropiosReceptor,
+      adeudosTurnosAnteriores,
+    };
   }
 
   async listarNumerosDeLaVuelta(idTanda: number, roundNumber: number): Promise<NumeroDeLaVueltaRecord[]> {
@@ -106,10 +178,9 @@ export class DrizzleEntregaRepository implements EntregaRepositoryPort {
 
   async registrar(data: RegistrarEntregaData): Promise<number | null> {
     return this.db.transaction(async (tx) => {
-      // Solo un registro pasa de PENDIENTE: evita dos entregas simultáneas del mismo turno
       const actualizados = await tx
         .update(numberTable)
-        .set({ status: 'ENTREGA_PENDIENTE_CONFIRMACION' })
+        .set({ status: 'ENTREGA_PENDIENTE_CONFIRMACION', updatedAt: new Date() })
         .where(
           and(
             eq(numberTable.idNumber, data.idNumber),
@@ -153,6 +224,7 @@ export class DrizzleEntregaRepository implements EntregaRepositoryPort {
         totalAmount: payoutTable.totalAmount,
         confirmedByAdmin: payoutTable.confirmedByAdmin,
         confirmedByRecipient: payoutTable.confirmedByRecipient,
+        rejectionReason: payoutTable.rejectionReason,
         status: payoutTable.status,
         evidenceUrl: evidenceTable.fileUrl,
         createdAt: payoutTable.createdAt,
@@ -175,11 +247,46 @@ export class DrizzleEntregaRepository implements EntregaRepositoryPort {
     };
   }
 
+  async listarHistorialPorNumero(idNumber: number): Promise<EntregaRecord[]> {
+    const rows = await this.db
+      .select({
+        idPayout: payoutTable.idPayout,
+        idNumber: payoutTable.idNumber,
+        numberValue: numberTable.numberValue,
+        idTanda: tandaTable.idTanda,
+        nombreTanda: tandaTable.name,
+        idUser: numberTable.idUser,
+        idAdmin: tandaTable.idAdmin,
+        transferAmount: payoutTable.transferAmount,
+        cashAmount: payoutTable.cashAmount,
+        totalAmount: payoutTable.totalAmount,
+        confirmedByAdmin: payoutTable.confirmedByAdmin,
+        confirmedByRecipient: payoutTable.confirmedByRecipient,
+        rejectionReason: payoutTable.rejectionReason,
+        status: payoutTable.status,
+        evidenceUrl: evidenceTable.fileUrl,
+        createdAt: payoutTable.createdAt,
+      })
+      .from(payoutTable)
+      .innerJoin(numberTable, eq(numberTable.idNumber, payoutTable.idNumber))
+      .innerJoin(tandaTable, eq(tandaTable.idTanda, numberTable.idTanda))
+      .leftJoin(evidenceTable, eq(evidenceTable.idPayout, payoutTable.idPayout))
+      .where(eq(payoutTable.idNumber, idNumber))
+      .orderBy(desc(payoutTable.createdAt), desc(payoutTable.idPayout));
+
+    return rows.map((row) => ({
+      ...row,
+      transferAmount: Number(row.transferAmount),
+      cashAmount: Number(row.cashAmount),
+      totalAmount: Number(row.totalAmount),
+    }));
+  }
+
   async confirmarRecepcion(idPayout: number): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       const [payout] = await tx
         .update(payoutTable)
-        .set({ confirmedByRecipient: true, status: 'CONFIRMADO' })
+        .set({ confirmedByRecipient: true, status: 'CONFIRMADO', updatedAt: new Date() })
         .where(and(eq(payoutTable.idPayout, idPayout), eq(payoutTable.status, 'PENDIENTE')))
         .returning({ idNumber: payoutTable.idNumber });
       if (!payout) {
@@ -188,7 +295,7 @@ export class DrizzleEntregaRepository implements EntregaRepositoryPort {
 
       const [numero] = await tx
         .update(numberTable)
-        .set({ status: 'ENTREGADO' })
+        .set({ status: 'ENTREGADO', updatedAt: new Date() })
         .where(eq(numberTable.idNumber, payout.idNumber))
         .returning({ idTanda: numberTable.idTanda });
 
@@ -197,14 +304,36 @@ export class DrizzleEntregaRepository implements EntregaRepositoryPort {
         .from(numberTable)
         .where(this.turnoAbierto(numero.idTanda));
 
-      // shortcut: los números solo existen para la vuelta 1; con varias vueltas hay que
-      // generar la siguiente aquí en lugar de finalizar
       if (Number(abiertos?.total ?? 0) === 0) {
         await tx
           .update(tandaTable)
-          .set({ status: 'FINALIZADA' })
+          .set({ status: 'FINALIZADA', updatedAt: new Date() })
           .where(eq(tandaTable.idTanda, numero.idTanda));
       }
+      return true;
+    });
+  }
+
+  async rechazarEntrega(idPayout: number, motivo: string): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const [payout] = await tx
+        .update(payoutTable)
+        .set({
+          status: 'RECHAZADO',
+          rejectionReason: motivo.trim(),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(payoutTable.idPayout, idPayout), eq(payoutTable.status, 'PENDIENTE')))
+        .returning({ idNumber: payoutTable.idNumber });
+      if (!payout) {
+        return false;
+      }
+
+      await tx
+        .update(numberTable)
+        .set({ status: 'PENDIENTE', updatedAt: new Date() })
+        .where(eq(numberTable.idNumber, payout.idNumber));
+
       return true;
     });
   }

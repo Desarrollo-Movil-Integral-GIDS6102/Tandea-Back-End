@@ -51,6 +51,8 @@ export interface PaginatedTandasResult {
 
 export interface TandaDetalle extends TandaProps {
   rolUsuario?: 'DUENO' | 'PARTICIPANTE' | 'AMBOS' | 'ADMIN_GLOBAL';
+  turnoVigenteNumero?: number | null;
+  turnoVigenteIdUser?: number | null;
   participantes?: NumberRecord[];
   misNumeros?: NumberRecord[];
   numerosDisponibles?: number[];
@@ -63,6 +65,8 @@ export interface SeguimientoParticipante {
   numberValue: number;
   nombre: string;
   isDeadNumber: boolean;
+  /** true si este participante cobra el turno vigente y sus números quedan exentos hoy. */
+  exentoPorCobro?: boolean;
   /** Estado del turno del número: PENDIENTE, EN_RIESGO, ENTREGA_PENDIENTE_CONFIRMACION o ENTREGADO. */
   estadoTurno: string;
   idPayment: number | null;
@@ -71,6 +75,9 @@ export interface SeguimientoParticipante {
   estadoPago: string;
   montoPagado: number;
   fechaPago: Date | null;
+  idUltimoPagoRechazado?: number | null;
+  motivoRechazoPago?: string | null;
+  motivoRechazoEntrega?: string | null;
 }
 
 /** El número muerto de la tanda: su estado y cuánto ha cubierto. */
@@ -125,11 +132,14 @@ export interface MovimientoHistorial {
   id: number;
   idNumber: number;
   numero: number;
+  turnNumber?: number;
   usuario: { idUser: number; nombre: string | null } | null;
   monto: number;
   transferAmount: number;
   cashAmount: number;
   estado: string;
+  motivoRechazo?: string | null;
+  evidenciaUrl?: string | null;
   fecha: string;
 }
 
