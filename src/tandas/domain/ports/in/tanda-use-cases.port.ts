@@ -178,6 +178,12 @@ export interface TandaUseCasesPort {
   listarTandas(query: ListTandasQuery, userId: number, role: string): Promise<PaginatedTandasResult>;
   actualizarTanda(idTanda: number, command: UpdateTandaCommand, userId: number, role: string): Promise<Tanda>;
   cambiarEstadoTanda(idTanda: number, status: TandaStatus, userId: number, role: string): Promise<Tanda>;
+  cerrarNumeroMuerto(
+    idTanda: number,
+    userId: number,
+    role: string,
+  ): Promise<{ cerrado: boolean; siguienteTurno: number | null }>;
+  salirDeTanda(idTanda: number, userId: number): Promise<{ numerosLiberados: number }>;
   eliminarTanda(idTanda: number, userId: number, role: string): Promise<void>;
   unirseTanda(command: JoinTandaCommand): Promise<JoinTandaResult>;
 }

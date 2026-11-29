@@ -418,8 +418,6 @@ export class DrizzleTandaRepository
       .where(
         and(
           eq(numberTable.idTanda, idTanda),
-          eq(numberTable.isDeadNumber, false),
-          gte(numberTable.numberValue, 1),
           ne(numberTable.status, 'ENTREGADO'),
           isNull(numberTable.deletedAt),
         ),
@@ -428,6 +426,28 @@ export class DrizzleTandaRepository
       .limit(1);
 
     return vigente ?? null;
+  }
+
+  async marcarNumeroMuertoCompletado(idNumber: number): Promise<void> {
+    await this.db
+      .update(numberTable)
+      .set({ status: 'ENTREGADO', updatedAt: new Date() })
+      .where(and(eq(numberTable.idNumber, idNumber), eq(numberTable.isDeadNumber, true)));
+  }
+
+  async liberarNumerosDeUsuario(idTanda: number, idUser: number): Promise<number> {
+    const eliminados = await this.db
+      .delete(numberTable)
+      .where(
+        and(
+          eq(numberTable.idTanda, idTanda),
+          eq(numberTable.idUser, idUser),
+          eq(numberTable.isDeadNumber, false),
+          isNull(numberTable.deletedAt),
+        ),
+      )
+      .returning({ idNumber: numberTable.idNumber });
+    return eliminados.length;
   }
 
   async contarAdeudosReceptor(

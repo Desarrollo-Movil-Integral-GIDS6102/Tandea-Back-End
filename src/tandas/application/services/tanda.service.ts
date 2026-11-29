@@ -164,7 +164,7 @@ export class TandaService implements TandaUseCasesPort {
 
     const participantes = await this.numberRepository.findNumbersByTanda(idTanda);
     const vigente = participantes
-      .filter((n) => !n.isDeadNumber && n.status !== 'ENTREGADO')
+      .filter((n) => n.status !== 'ENTREGADO')
       .sort((a, b) => a.numberValue - b.numberValue)[0];
 
     let rolUsuario: 'DUENO' | 'PARTICIPANTE' | 'AMBOS' | 'ADMIN_GLOBAL' = 'PARTICIPANTE';
@@ -198,9 +198,9 @@ export class TandaService implements TandaUseCasesPort {
     }
 
     const numeros = await this.numberRepository.findNumbersByTanda(idTanda);
-    // Turno que se está cobrando: el número real más bajo que aún no se entrega
+    // Turno que se está cobrando: primero #0 si tiene número muerto abierto, luego #1..#N
     const vigente = numeros
-      .filter((n) => !n.isDeadNumber && n.status !== 'ENTREGADO')
+      .filter((n) => n.status !== 'ENTREGADO')
       .sort((a, b) => a.numberValue - b.numberValue)[0];
 
     const participantes = numeros
@@ -524,6 +524,71 @@ export class TandaService implements TandaUseCasesPort {
 
     tanda.updateStatus(status);
     return await this.tandaRepository.updateStatus(idTanda, status);
+  }
+
+  async cerrarNumeroMuerto(
+    idTanda: number,
+    userId: number,
+    role: string,
+  ): Promise<{ cerrado: boolean; siguienteTurno: number | null }> {
+    const tanda = await this.tandaRepository.findById(idTanda);
+    if (!tanda || !tanda.active) {
+      throw new NotFoundException(`Tanda con id ${idTanda} no encontrada`);
+    }
+    if (tanda.idAdmin !== userId && role !== 'admin_global') {
+      throw new ForbiddenException('Solo el organizador puede cerrar el fondo del número muerto');
+    }
+    if (tanda.status !== 'ACTIVA') {
+      throw new BadRequestException('La tanda debe estar activa para cerrar el turno del número muerto');
+    }
+    if (!tanda.hasDeadNumber) {
+      throw new BadRequestException('Esta tanda no tiene número muerto');
+    }
+
+    const numeros = await this.numberRepository.findNumbersByTanda(idTanda);
+    const muerto = numeros.find((n) => n.isDeadNumber);
+    if (!muerto) {
+      throw new NotFoundException('No se encontró el número muerto de esta tanda');
+    }
+    if (muerto.status === 'ENTREGADO') {
+      throw new ConflictException('El turno del número muerto ya fue cerrado');
+    }
+
+    const reales = numeros.filter((n) => !n.isDeadNumber);
+    const sinConfirmar = reales.filter((n) => n.estadoPago !== 'CONFIRMADO').length;
+    if (sinConfirmar > 0) {
+      throw new ConflictException(
+        `Faltan ${sinConfirmar} ${sinConfirmar === 1 ? 'pago' : 'pagos'} por confirmar antes de cerrar el fondo del número muerto`,
+      );
+    }
+
+    await this.numberRepository.marcarNumeroMuertoCompletado?.(muerto.idNumber);
+    const siguiente = reales
+      .filter((n) => n.status !== 'ENTREGADO')
+      .sort((a, b) => a.numberValue - b.numberValue)[0];
+
+    return {
+      cerrado: true,
+      siguienteTurno: siguiente?.numberValue ?? null,
+    };
+  }
+
+  async salirDeTanda(idTanda: number, userId: number): Promise<{ numerosLiberados: number }> {
+    const tanda = await this.tandaRepository.findById(idTanda);
+    if (!tanda || !tanda.active) {
+      throw new NotFoundException(`Tanda con id ${idTanda} no encontrada`);
+    }
+    if (tanda.status !== 'PENDIENTE') {
+      throw new ConflictException('No puedes salir de la tanda porque ya inició');
+    }
+
+    const numerosLiberados =
+      (await this.numberRepository.liberarNumerosDeUsuario?.(idTanda, userId)) ?? 0;
+    if (numerosLiberados === 0) {
+      throw new BadRequestException('No tienes números apartados en esta tanda');
+    }
+
+    return { numerosLiberados };
   }
 
   async eliminarTanda(idTanda: number, userId: number, role: string): Promise<void> {

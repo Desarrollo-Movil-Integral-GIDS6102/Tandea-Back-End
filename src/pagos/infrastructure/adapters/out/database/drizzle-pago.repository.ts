@@ -102,8 +102,6 @@ export class DrizzlePagoRepository implements PagoRepositoryPort {
         .where(
           and(
             eq(numberTable.idTanda, row.idTanda),
-            eq(numberTable.isDeadNumber, false),
-            gte(numberTable.numberValue, 1),
             ne(numberTable.status, 'ENTREGADO'),
             isNull(numberTable.deletedAt),
           ),

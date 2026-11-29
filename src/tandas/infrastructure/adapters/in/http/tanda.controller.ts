@@ -278,6 +278,43 @@ export class TandaController {
   }
 
   /**
+   * POST /tandas/:id/cerrar-numero-muerto
+   * Cierra el turno #0 (fondo de respaldo) cuando todos los participantes han pagado,
+   * reteniendo el dinero en la tanda y avanzando al turno #1.
+   */
+  @Post(':id/cerrar-numero-muerto')
+  @HttpCode(HttpStatus.OK)
+  async cerrarNumeroMuerto(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const data = await this.tandaService.cerrarNumeroMuerto(id, user.idUser, user.role);
+    return {
+      statusCode: HttpStatus.OK,
+      mensaje: 'Fondo del número muerto recaudado. La tanda avanza al turno #1.',
+      data,
+    };
+  }
+
+  /**
+   * DELETE /tandas/:id/salir
+   * Permite a un participante liberar sus números y salir mientras la tanda siga PENDIENTE.
+   */
+  @Delete(':id/salir')
+  @HttpCode(HttpStatus.OK)
+  async salirDeTanda(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const data = await this.tandaService.salirDeTanda(id, user.idUser);
+    return {
+      statusCode: HttpStatus.OK,
+      mensaje: 'Saliste de la tanda y tus números quedaron disponibles nuevamente',
+      data,
+    };
+  }
+
+  /**
    * DELETE /tandas/:id
    * Eliminación lógica de la tanda (soft delete).
    */

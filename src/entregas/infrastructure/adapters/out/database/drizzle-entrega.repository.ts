@@ -372,12 +372,10 @@ export class DrizzleEntregaRepository implements EntregaRepositoryPort {
     await this.db.insert(disputeTable).values({ idTanda, idPayout, idReporter, reason: motivo });
   }
 
-  /** Números de participantes (#1..#N) cuyo turno sigue sin cerrarse. */
+  /** Turnos (#0 muerto si sigue abierto, o #1..#N) que aún no se cierran. */
   private turnoAbierto(idTanda: number) {
     return and(
       eq(numberTable.idTanda, idTanda),
-      eq(numberTable.isDeadNumber, false),
-      gte(numberTable.numberValue, 1),
       ne(numberTable.status, 'ENTREGADO'),
       isNull(numberTable.deletedAt),
     );
