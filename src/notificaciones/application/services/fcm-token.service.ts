@@ -15,5 +15,9 @@ export class FcmTokenService implements FcmTokenUseCasePort {
   async actualizarToken(userId: number, fcmToken: string): Promise<void> {
     await this.fcmTokenRepository.guardarToken(userId, fcmToken);
   }
+
+  async eliminarToken(userId: number): Promise<void> {
+    await this.fcmTokenRepository.borrarToken(userId);
+  }
 }
 

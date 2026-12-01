@@ -113,13 +113,17 @@ export class NotificacionFcmAdapter implements NotificacionPort {
     }
 
     try {
+      const payloadData: Record<string, string> = {
+        ...(data ?? {}),
+        targetUserId: String(userId),
+      };
       await firebaseMessaging.getMessaging().send({
         token,
         notification: {
           title: titulo,
           body: cuerpo,
         },
-        ...(data ? { data } : {}),
+        data: payloadData,
         // Prioridad alta: con la normal Android retrasa el aviso minutos cuando el celular está en reposo
         android: { priority: 'high', notification: { channelId: 'tandea_avisos' } },
       });

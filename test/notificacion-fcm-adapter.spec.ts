@@ -5,6 +5,7 @@ import { NotificacionFcmAdapter } from '../src/notificaciones/infrastructure/ada
 import { FcmTokenRepositoryPort } from '../src/notificaciones/domain/ports/out/fcm-token-repository.port';
 import { FcmTokenService } from '../src/notificaciones/application/services/fcm-token.service';
 import { UsersFcmController } from '../src/notificaciones/infrastructure/adapters/in/http/controllers/users-fcm.controller';
+import { DrizzleFcmTokenRepository } from '../src/notificaciones/infrastructure/adapters/out/database/drizzle-fcm-token.repository';
 
 vi.mock('firebase-admin/app', () => ({
   getApps: vi.fn(() => []),
@@ -120,6 +121,9 @@ describe('Adaptador de Infraestructura: NotificacionFcmAdapter y PATCH /users/me
         title: 'Recordatorio de pago',
         body: 'Tu aporte de la ronda 2 vence mañana',
       },
+      data: {
+        targetUserId: '7',
+      },
       android: { priority: 'high', notification: { channelId: 'tandea_avisos' } },
     });
   });
@@ -176,6 +180,53 @@ describe('Adaptador de Infraestructura: NotificacionFcmAdapter y PATCH /users/me
         { fcmToken: '   ' },
       ),
     ).rejects.toThrow();
+  });
+
+  it('DELETE /users/me/fcm-token debe desvincular el token del usuario autenticado al cerrar sesión', async () => {
+    const service = new FcmTokenService(mockFcmTokenRepo);
+    const controller = new UsersFcmController(service);
+
+    const authenticatedUser = {
+      idUser: 21,
+      email: 'organizador@tandea.com',
+      role: 'usuario',
+    };
+
+    await controller.updateFcmToken(authenticatedUser, {
+      fcmToken: 'fcm_token_compartido',
+    });
+    expect(tokenStore.get(21)).toBe('fcm_token_compartido');
+
+    const res = await controller.deleteFcmToken(authenticatedUser);
+    expect(res).toEqual({ message: 'Token FCM eliminado correctamente' });
+    expect(borrarTokenSpy).toHaveBeenCalledWith(21);
+    expect(tokenStore.get(21)).toBeNull();
+  });
+
+  it('DrizzleFcmTokenRepository.guardarToken desvincula el mismo token de otras cuentas antes de guardarlo', async () => {
+    const updates: Array<{ set: Record<string, unknown> }> = [];
+    const txMock = {
+      update: vi.fn(() => ({
+        set: vi.fn((values: Record<string, unknown>) => {
+          updates.push({ set: values });
+          return { where: vi.fn().mockResolvedValue(undefined) };
+        }),
+      })),
+    };
+    const dbMock = {
+      transaction: vi.fn(async (fn: (tx: typeof txMock) => Promise<void>) => {
+        await fn(txMock);
+      }),
+    };
+
+    const repo = new DrizzleFcmTokenRepository(dbMock as never);
+    await repo.guardarToken(42, 'token_dispositivo_1');
+
+    expect(dbMock.transaction).toHaveBeenCalledOnce();
+    expect(updates).toEqual([
+      { set: { fcmToken: null } },
+      { set: { fcmToken: 'token_dispositivo_1' } },
+    ]);
   });
 });
 

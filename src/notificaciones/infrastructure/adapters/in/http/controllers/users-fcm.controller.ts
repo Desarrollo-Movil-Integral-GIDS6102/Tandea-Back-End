@@ -1,6 +1,7 @@
 import {
   Controller,
   Patch,
+  Delete,
   Body,
   HttpCode,
   HttpStatus,
@@ -40,6 +41,21 @@ export class UsersFcmController {
     return {
       message: 'Token FCM actualizado correctamente',
       fcmToken: dto.fcmToken,
+    };
+  }
+
+  /**
+   * DELETE /api/v1/users/me/fcm-token
+   * Desvincula el token FCM del usuario autenticado (al cerrar sesión).
+   */
+  @Delete('me/fcm-token')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async deleteFcmToken(@CurrentUser() user: AuthenticatedUser) {
+    await this.fcmTokenUseCase.eliminarToken(user.idUser);
+
+    return {
+      message: 'Token FCM eliminado correctamente',
     };
   }
 }
