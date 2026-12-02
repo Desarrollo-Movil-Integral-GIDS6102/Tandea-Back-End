@@ -450,6 +450,26 @@ export class DrizzleTandaRepository
     return eliminados.length;
   }
 
+  async liberarNumeroIndividual(
+    idTanda: number,
+    idNumber: number,
+    idUser: number,
+  ): Promise<boolean> {
+    const eliminados = await this.db
+      .delete(numberTable)
+      .where(
+        and(
+          eq(numberTable.idTanda, idTanda),
+          eq(numberTable.idNumber, idNumber),
+          eq(numberTable.idUser, idUser),
+          eq(numberTable.isDeadNumber, false),
+          isNull(numberTable.deletedAt),
+        ),
+      )
+      .returning({ idNumber: numberTable.idNumber });
+    return eliminados.length > 0;
+  }
+
   async contarAdeudosReceptor(
     idTanda: number,
     idUserReceptor: number,

@@ -2,13 +2,14 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   HttpStatus,
   Inject,
-
   Optional,
   Param,
   ParseIntPipe,
   Patch,
+  Post,
   Put,
   Query,
   UseGuards,
@@ -36,8 +37,9 @@ import {
   type AdminConfigUseCasePort,
 } from '../../../../domain/ports/in/admin-config-use-case.port';
 import {
-
   zBuscarUsuariosQuery,
+  zCambiarEstadoAdminDto,
+  zCrearAdminDto,
   zSuspenderUsuarioDto,
 } from '../../../../application/dtos/admin-usuarios.dto';
 import {
@@ -116,6 +118,71 @@ export class AdminController {
     return {
       statusCode: HttpStatus.OK,
       mensaje: 'Usuario suspendido exitosamente',
+      data,
+    };
+  }
+
+  /**
+   * GET /admin/administradores?q=&active=
+   * Lista las cuentas con rol `admin_global`.
+   */
+  @Get('administradores')
+  async listarAdministradores(@Query() query: unknown) {
+    const filtro = zBuscarUsuariosQuery.parse(query ?? {});
+    return {
+      statusCode: HttpStatus.OK,
+      data: await this.usuarios!.listarAdministradores(filtro),
+    };
+  }
+
+  /**
+   * POST /admin/administradores
+   * Crea un nuevo Administrador Global con contraseña aleatoria enviada por correo.
+   */
+  @Post('administradores')
+  @HttpCode(HttpStatus.CREATED)
+  async crearAdministrador(
+    @Body() body: unknown,
+    @CurrentUser() admin: AuthenticatedUser,
+  ) {
+    const dto = zCrearAdminDto.parse(body ?? {});
+    const data = await this.usuarios!.crearAdministrador({
+      name: dto.name,
+      lastName: dto.lastName,
+      email: dto.email,
+      idAdminGlobal: admin.idUser,
+    });
+
+    return {
+      statusCode: HttpStatus.CREATED,
+      mensaje:
+        'Administrador creado exitosamente. Se envió su contraseña temporal al correo registrado.',
+      data,
+    };
+  }
+
+  /**
+   * PATCH /admin/administradores/:id/estado
+   * Activa o desactiva otra cuenta de Administrador Global (no permite auto-desactivarse).
+   */
+  @Patch('administradores/:id/estado')
+  async cambiarEstadoAdministrador(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: unknown,
+    @CurrentUser() admin: AuthenticatedUser,
+  ) {
+    const dto = zCambiarEstadoAdminDto.parse(body ?? {});
+    const data = await this.usuarios!.cambiarEstadoAdministrador({
+      idUser: id,
+      active: dto.active,
+      idAdminGlobal: admin.idUser,
+    });
+
+    return {
+      statusCode: HttpStatus.OK,
+      mensaje: dto.active
+        ? 'Administrador reactivado exitosamente'
+        : 'Administrador desactivado exitosamente',
       data,
     };
   }

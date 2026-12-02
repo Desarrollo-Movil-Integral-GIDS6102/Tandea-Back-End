@@ -61,6 +61,9 @@ Todos los endpoints bajo `/api/v1/admin/*` están protegidos por `JwtAuthGuard`,
 | `GET` | `/api/v1/admin/metricas` | `admin_global` | Obtiene totales globales de usuarios, tandas, monto gestionado, disputas pendientes y serie mensual de 12 meses (AP-11). |
 | `GET` | `/api/v1/admin/usuarios` | `admin_global` | Busca usuarios por nombre, apellido o correo (`?q=`) y filtra por estado (`?active=true\|false`). |
 | `PATCH` | `/api/v1/admin/usuarios/:id/suspender` | `admin_global` | Suspende una cuenta (`active = false`), registra la acción en `audit_log` y emite `usuario.suspendido`. |
+| `GET` | `/api/v1/admin/administradores` | `admin_global` | Lista y busca cuentas con rol `admin_global` (`?q=&active=`). |
+| `POST` | `/api/v1/admin/administradores` | `admin_global` | Crea un nuevo Administrador Global con contraseña temporal aleatoria de 14 caracteres, registra en `audit_log` y emite `admin.creado` para enviarla por correo. |
+| `PATCH` | `/api/v1/admin/administradores/:id/estado` | `admin_global` | Activa o desactiva otra cuenta `admin_global` (`{ active: boolean }`), bloqueando auto-desactivación y dejando siempre al menos 1 admin activo. |
 | `POST` | `/api/v1/disputas` | Miembro de tanda | Permite a un participante u organizador abrir una disputa asociada a una tanda, pago o entrega. |
 | `GET` | `/api/v1/admin/disputas` | `admin_global` | Lista las disputas reportadas con filtros opcionales (`?status=&idTanda=`). |
 | `GET` | `/api/v1/admin/disputas/:id` | `admin_global` | Obtiene el detalle de una disputa junto con su historial en `audit_log`. |
@@ -80,6 +83,7 @@ Para mantener el dominio desacoplado del proveedor de correo electrónico, los s
 | :--- | :--- | :--- | :--- |
 | `usuario.suspendido` | `USUARIO_SUSPENDIDO_EVENT` | `{ idUser, name, lastName, email, motivo? }` | En `AdminUsuariosService.suspenderUsuario()`, tras persistir `suspenderConAuditoria`. |
 | `disputa.resuelta` | `DISPUTA_RESUELTA_EVENT` | `{ idDispute, idTanda, nombreTanda, emailReporter, nombreReporter, accion, notas }` | En `AdminDisputasService.resolverDisputa()`, tras persistir `resolverConAuditoria`. |
+| `admin.creado` | `ADMIN_CREADO_EVENT` | `{ idUser, name, lastName, email, passwordTemporal }` | En `AdminUsuariosService.crearAdministrador()`, tras persistir `crearAdminConAuditoria`. |
 
 ### Plantillas Corporativas (`EmailTemplates`)
 

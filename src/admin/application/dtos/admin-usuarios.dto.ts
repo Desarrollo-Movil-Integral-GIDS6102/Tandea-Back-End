@@ -34,3 +34,26 @@ export const zSuspenderUsuarioDto = z
       motivo: texto && texto.length > 0 ? texto : undefined,
     };
   });
+
+export const zCrearAdminDto = z.object({
+  name: z
+    .string({ required_error: 'El nombre es requerido' })
+    .trim()
+    .min(1, 'El nombre es requerido')
+    .max(100, 'El nombre no puede exceder 100 caracteres'),
+  lastName: z
+    .string({ required_error: 'El apellido es requerido' })
+    .trim()
+    .min(1, 'El apellido es requerido')
+    .max(100, 'El apellido no puede exceder 100 caracteres'),
+  email: z
+    .string({ required_error: 'El correo electrónico es requerido' })
+    .trim()
+    .toLowerCase()
+    .email('El formato del correo electrónico no es válido')
+    .max(255, 'El correo no puede exceder 255 caracteres'),
+});
+
+export const zCambiarEstadoAdminDto = z.object({
+  active: z.boolean({ required_error: 'El campo active es requerido' }),
+});

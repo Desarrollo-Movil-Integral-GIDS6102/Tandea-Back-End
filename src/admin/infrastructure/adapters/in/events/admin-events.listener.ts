@@ -3,6 +3,8 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { MAIL_PORT, type MailPort } from '../../../../../common/ports/out/mail.port';
 import { EmailTemplates } from '../../../../../common/templates/mail/email-templates';
 import {
+  ADMIN_CREADO_EVENT,
+  type AdminCreadoEvent,
   DISPUTA_RESUELTA_EVENT,
   type DisputaResueltaEvent,
   USUARIO_SUSPENDIDO_EVENT,
@@ -77,6 +79,33 @@ export class AdminEventsListener {
     } catch (error: unknown) {
       this.logger.error(
         `Error al enviar correo de disputa resuelta (${DISPUTA_RESUELTA_EVENT}) de la disputa #${evento.idDispute} a ${evento.emailReporter}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  @OnEvent('admin.creado', { async: true })
+  async onAdminCreado(evento: AdminCreadoEvent): Promise<void> {
+    try {
+      const plantilla = EmailTemplates.adminCreated({
+        name: evento.name,
+        email: evento.email,
+        passwordTemporal: evento.passwordTemporal,
+      });
+
+      const enviado = await this.mailPort.sendMail({
+        to: evento.email,
+        subject: plantilla.subject,
+        htmlContent: plantilla.html,
+      });
+
+      if (!enviado) {
+        this.logger.error(
+          `No se pudo enviar el correo de bienvenida (${ADMIN_CREADO_EVENT}) al administrador ${evento.idUser} (${evento.email})`,
+        );
+      }
+    } catch (error: unknown) {
+      this.logger.error(
+        `Error al enviar correo de bienvenida (${ADMIN_CREADO_EVENT}) al administrador ${evento.idUser} (${evento.email}): ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }

@@ -23,7 +23,23 @@ export interface SuspenderUsuarioCommand {
   motivo?: string;
 }
 
+export interface CrearAdminCommand {
+  name: string;
+  lastName: string;
+  email: string;
+  idAdminGlobal: number;
+}
+
+export interface CambiarEstadoAdminCommand {
+  idUser: number;
+  active: boolean;
+  idAdminGlobal: number;
+}
+
 export interface AdminUsuariosUseCasePort {
   buscarUsuarios(filtro?: BuscarUsuariosFiltro): Promise<UsuarioAdminResumen[]>;
   suspenderUsuario(comando: SuspenderUsuarioCommand): Promise<UsuarioAdminResumen>;
+  listarAdministradores(filtro?: BuscarUsuariosFiltro): Promise<UsuarioAdminResumen[]>;
+  crearAdministrador(comando: CrearAdminCommand): Promise<UsuarioAdminResumen>;
+  cambiarEstadoAdministrador(comando: CambiarEstadoAdminCommand): Promise<UsuarioAdminResumen>;
 }

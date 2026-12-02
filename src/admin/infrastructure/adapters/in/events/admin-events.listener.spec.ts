@@ -10,6 +10,7 @@ import type { DisputaDetalle } from '../../../../domain/ports/in/admin-disputas-
 import type { UsuarioAdminResumen } from '../../../../domain/ports/in/admin-usuarios-use-case.port';
 import type { AdminDisputasRepositoryPort } from '../../../../domain/ports/out/admin-disputas-repository.port';
 import {
+  ADMIN_CREADO_EVENT,
   DISPUTA_RESUELTA_EVENT,
   USUARIO_SUSPENDIDO_EVENT,
 } from '../../../../domain/ports/out/admin-events.port';
@@ -64,6 +65,7 @@ describe('[SP-4 INT-ADMIN] AdminEventsListener y EventEmitterAdminEventsAdapter'
     eventEmitter = new EventEmitter2();
     eventEmitter.on(USUARIO_SUSPENDIDO_EVENT, (ev) => listener.onUsuarioSuspendido(ev));
     eventEmitter.on(DISPUTA_RESUELTA_EVENT, (ev) => listener.onDisputaResuelta(ev));
+    eventEmitter.on(ADMIN_CREADO_EVENT, (ev) => listener.onAdminCreado(ev));
     eventsAdapter = new EventEmitterAdminEventsAdapter(eventEmitter);
   });
 
@@ -249,6 +251,62 @@ describe('[SP-4 INT-ADMIN] AdminEventsListener y EventEmitterAdminEventsAdapter'
         expect.stringContaining('No se pudo enviar el correo de disputa resuelta'),
       );
 
+      loggerSpy.mockRestore();
+    });
+  });
+
+  describe('d) Creación de administrador -> evento admin.creado -> correo con contraseña temporal', () => {
+    it('al crear un administrador se emite admin.creado y se envía el correo con EmailTemplates.adminCreated', async () => {
+      const repoUsuarios: Partial<AdminUsuariosRepositoryPort> = {
+        existeEmail: vi.fn().mockResolvedValue(false),
+        crearAdminConAuditoria: vi.fn().mockImplementation(async (reg) => ({
+          idUser: 99,
+          name: reg.name,
+          lastName: reg.lastName,
+          email: reg.email,
+          role: 'admin_global',
+          active: true,
+          createdAt: new Date('2026-11-15T12:00:00.000Z'),
+        })),
+      };
+
+      const usuariosService = new AdminUsuariosService(
+        repoUsuarios as AdminUsuariosRepositoryPort,
+        eventsAdapter,
+      );
+
+      const creado = await usuariosService.crearAdministrador({
+        name: 'Laura',
+        lastName: 'Gómez',
+        email: 'laura.admin@tandea.com',
+        idAdminGlobal: 1,
+      });
+
+      expect(creado.email).toBe('laura.admin@tandea.com');
+      expect(mailPort.sendMail).toHaveBeenCalledOnce();
+      const argsCorreo = mailPort.sendMail.mock.calls[0][0];
+      expect(argsCorreo.to).toBe('laura.admin@tandea.com');
+      expect(argsCorreo.subject).toContain('Administrador Global');
+      expect(argsCorreo.htmlContent).toContain('laura.admin@tandea.com');
+      expect(argsCorreo.htmlContent).toContain('Cambiar contraseña');
+    });
+
+    it('si el correo de bienvenida falla, registra el error sin exponer la contraseña temporal', async () => {
+      mailPort.sendMail.mockRejectedValue(new Error('Brevo unavailable'));
+      const loggerSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      await expect(
+        listener.onAdminCreado({
+          idUser: 99,
+          name: 'Laura',
+          lastName: 'Gómez',
+          email: 'laura.admin@tandea.com',
+          passwordTemporal: 'Secr3t!Temp99X',
+        }),
+      ).resolves.toBeUndefined();
+
+      expect(loggerSpy).toHaveBeenCalledWith(expect.stringContaining('Brevo unavailable'));
+      expect(loggerSpy).not.toHaveBeenCalledWith(expect.stringContaining('Secr3t!Temp99X'));
       loggerSpy.mockRestore();
     });
   });

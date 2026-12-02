@@ -41,7 +41,8 @@ describe('[QA-TANDA] Pruebas unitarias de cálculo de plan de tanda (AP-01)', ()
       expect(resultado.totalNumeros).toBe(11);
       expect(resultado.totalPagos).toBe(11);
       expect(resultado.totalTurnos).toBe(11);
-      expect(resultado.montoPorTurno).toBe(13200);
+      // La bolsa por turno siempre es cuota * numParticipantes (10 * 1200 = 12000), el número muerto no agrega cuota extra
+      expect(resultado.montoPorTurno).toBe(12000);
       expect(resultado.montoTotalPorParticipante).toBe(13200);
     });
 
@@ -159,7 +160,8 @@ describe('[QA-TANDA] Pruebas unitarias de cálculo de plan de tanda (AP-01)', ()
       // 5 números * 2 vueltas = 10 pagos y 10 turnos
       expect(res.totalPagos).toBe(10);
       expect(res.totalTurnos).toBe(10);
-      expect(res.montoPorTurno).toBe(5000);
+      // 4 participantes reales * 1000 = 4000 por turno
+      expect(res.montoPorTurno).toBe(4000);
       expect(res.montoTotalPorParticipante).toBe(10000);
     });
   });

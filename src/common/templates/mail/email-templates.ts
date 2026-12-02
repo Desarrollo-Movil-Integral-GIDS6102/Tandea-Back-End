@@ -125,4 +125,30 @@ export const EmailTemplates = {
       `),
     };
   },
+
+  /**
+   * Credenciales de acceso temporal para un nuevo Administrador Global
+   */
+  adminCreated(data: {
+    name: string;
+    email: string;
+    passwordTemporal: string;
+  }): { subject: string; html: string } {
+    return {
+      subject: 'Tu cuenta de Administrador Global en Tandea ha sido creada',
+      html: layout(`
+        <h2 style="color: #1b4f72; margin-top: 0;">¡Bienvenido al equipo, ${data.name}! 🛡️</h2>
+        <p>Se ha creado tu cuenta de <b>Administrador Global</b> en la plataforma <b>Tandea</b>. Aquí tienes tus credenciales iniciales para iniciar sesión:</p>
+        <div style="background: #eaf3fa; border: 2px dashed #1b4f72; border-radius: 8px; padding: 16px; margin: 20px 0;">
+          <p style="margin: 0 0 8px;"><b>Correo:</b> ${data.email}</p>
+          <p style="margin: 0;"><b>Contraseña temporal:</b></p>
+          <div style="margin-top: 8px; background: #ffffff; border: 1px solid #bfd7ea; border-radius: 6px; padding: 10px 14px; text-align: center;">
+            <strong style="font-size: 20px; letter-spacing: 2px; color: #0d2b3e; font-family: monospace;">${data.passwordTemporal}</strong>
+          </div>
+        </div>
+        <p>Por seguridad, una vez que inicies sesión te recomendamos cambiar esta contraseña desde la pestaña <b>Perfil &rarr; Cambiar contraseña</b> en la aplicación.</p>
+        <p style="font-size: 14px; color: #5a7280;">Si no esperabas este acceso, comunícate de inmediato con el equipo de administración de Tandea.</p>
+      `),
+    };
+  },
 };

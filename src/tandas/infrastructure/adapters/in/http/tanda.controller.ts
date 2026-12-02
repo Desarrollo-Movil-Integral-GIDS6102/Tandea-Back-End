@@ -297,6 +297,26 @@ export class TandaController {
   }
 
   /**
+   * DELETE /tandas/:id/numeros/:idNumber
+   * Permite a cualquier participante (u organizador) liberar uno de sus números apartados
+   * mientras la tanda siga en estado PENDIENTE.
+   */
+  @Delete(':id/numeros/:idNumber')
+  @HttpCode(HttpStatus.OK)
+  async liberarNumero(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('idNumber', ParseIntPipe) idNumber: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const data = await this.tandaService.liberarNumero(id, idNumber, user.idUser);
+    return {
+      statusCode: HttpStatus.OK,
+      mensaje: 'Número liberado exitosamente',
+      data,
+    };
+  }
+
+  /**
    * DELETE /tandas/:id/salir
    * Permite a un participante liberar sus números y salir mientras la tanda siga PENDIENTE.
    */

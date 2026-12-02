@@ -32,8 +32,8 @@ const PERIODICIDADES_VALIDAS: readonly PeriodicidadTanda[] = [
  *
  * Reglas de negocio:
  * 1. totalNumeros = numParticipantes + (tieneNumeroMuerto ? 1 : 0).
- * 2. totalPagos = totalNumeros * numVueltas (aportaciones que realiza cada participante en toda la tanda).
- * 3. montoPorTurno = montoCuota * totalNumeros (monto recaudado y entregado al beneficiario del turno).
+ * 2. totalPagos = totalNumeros * numVueltas (aportaciones que realiza cada participante en toda la tanda, incluyendo el turno #0 del número muerto si existe).
+ * 3. montoPorTurno = montoCuota * numParticipantes (bolsa recaudada por los participantes reales en cada turno; el número muerto no aporta cuota adicional).
  * 4. montoTotalPorParticipante = montoCuota * totalPagos (suma total aportada por participante).
  * 5. totalTurnos = totalNumeros * numVueltas.
  * 6. fechaFin = fecha del último turno = fechaInicio + (totalTurnos - 1) periodos.
@@ -142,8 +142,10 @@ export function calcularPlan(
   const totalTurnos = totalNumeros * numVueltas;
 
   // ── Cálculos Monetarios en Centavos (sin imprecisión flotante) ──────────────
+  // La bolsa por turno la aportan los participantes reales (numParticipantes);
+  // el número muerto agrega 1 turno de fondo de respaldo pero no suma una cuota extra a la bolsa.
   const cuotaCentavos = Math.round(montoCuota * 100);
-  const montoPorTurnoCentavos = cuotaCentavos * totalNumeros;
+  const montoPorTurnoCentavos = cuotaCentavos * numParticipantes;
   const montoTotalPorParticipanteCentavos = cuotaCentavos * totalPagos;
 
   const montoPorTurno = Number((montoPorTurnoCentavos / 100).toFixed(2));

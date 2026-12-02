@@ -184,6 +184,11 @@ export interface TandaUseCasesPort {
     role: string,
   ): Promise<{ cerrado: boolean; siguienteTurno: number | null }>;
   salirDeTanda(idTanda: number, userId: number): Promise<{ numerosLiberados: number }>;
+  liberarNumero(
+    idTanda: number,
+    idNumber: number,
+    userId: number,
+  ): Promise<{ liberado: boolean; numerosRestantes: number }>;
   eliminarTanda(idTanda: number, userId: number, role: string): Promise<void>;
   unirseTanda(command: JoinTandaCommand): Promise<JoinTandaResult>;
 }

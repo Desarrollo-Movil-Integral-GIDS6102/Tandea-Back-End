@@ -591,6 +591,29 @@ export class TandaService implements TandaUseCasesPort {
     return { numerosLiberados };
   }
 
+  async liberarNumero(
+    idTanda: number,
+    idNumber: number,
+    userId: number,
+  ): Promise<{ liberado: boolean; numerosRestantes: number }> {
+    const tanda = await this.tandaRepository.findById(idTanda);
+    if (!tanda || !tanda.active) {
+      throw new NotFoundException(`Tanda con id ${idTanda} no encontrada`);
+    }
+    if (tanda.status !== 'PENDIENTE') {
+      throw new ConflictException('No puedes liberar números porque la tanda ya inició');
+    }
+
+    const liberado =
+      (await this.numberRepository.liberarNumeroIndividual?.(idTanda, idNumber, userId)) ?? false;
+    if (!liberado) {
+      throw new NotFoundException('Número no encontrado o no pertenece a tu cuenta en esta tanda');
+    }
+
+    const restantes = await this.numberRepository.findByUserInTanda(idTanda, userId);
+    return { liberado: true, numerosRestantes: restantes.length };
+  }
+
   async eliminarTanda(idTanda: number, userId: number, role: string): Promise<void> {
     const tanda = await this.tandaRepository.findById(idTanda);
     if (!tanda || !tanda.active) {

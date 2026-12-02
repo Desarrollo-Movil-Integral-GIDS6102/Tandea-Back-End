@@ -63,6 +63,7 @@ export interface NumberRepositoryPort {
   ): Promise<NumeroTanda | null>;
   marcarNumeroMuertoCompletado?(idNumber: number): Promise<void>;
   liberarNumerosDeUsuario?(idTanda: number, idUser: number): Promise<number>;
+  liberarNumeroIndividual?(idTanda: number, idNumber: number, idUser: number): Promise<boolean>;
 }
 
 export const NUMBER_REPOSITORY_PORT = Symbol('NUMBER_REPOSITORY_PORT');
